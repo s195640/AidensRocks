@@ -14,6 +14,18 @@ beforeAll(async () => {
 });
 
 describe('artists (/api/users) [A5]', () => {
+  // Runs first: later tests here add rocks and artists.
+  it('lists each artist with a rock count, and the rocks they painted', async () => {
+    const list = (await api().get('/api/users').set(A)).body;
+    const count = (key) => list.find((a) => a.ra_key === key).rock_count;
+    expect([count(1), count(2), count(3)]).toEqual([2, 1, 0]);
+
+    const rocks = (await api().get('/api/users/1/rocks').set(A)).body;
+    expect(rocks.map((r) => r.rock_number)).toEqual([103, 101]);
+    expect(rocks[0].artists).toBe('Ashley');
+    expect((await api().get('/api/users/3/rocks').set(A)).body).toEqual([]);
+  });
+
   it('create, rename, list', async () => {
     const created = await api().post('/api/users').set(A).send({ display_name: 'Cousin Kim', relation: 'Cousin' });
     expect(created.status).toBeLessThan(300);

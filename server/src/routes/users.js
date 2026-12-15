@@ -21,8 +21,40 @@ router.use(requireAdminAuth);
 // Get all users
 router.get('/', async (req, res, next) => {
   try {
+    // rock_count: how many catalog rocks the artist is linked to
+    // (artist_link), shown in Admin -> Artists.
     const result = await pool.query(
-      'SELECT * FROM artist ORDER BY ra_key ASC'
+      `SELECT a.*,
+              (SELECT COUNT(DISTINCT al.rc_key)::int
+                 FROM artist_link al
+                WHERE al.ra_key = a.ra_key) AS rock_count
+         FROM artist a
+        ORDER BY a.ra_key ASC`
+    );
+    res.json(result.rows);
+  } catch (err) {
+    next(err);
+  }
+});
+
+// The rocks one artist painted, in the same shape as
+// GET /api/rock-posts/allrocks (rock_number + every artist on the rock),
+// so Admin -> Artists can show them with the All Rocks gallery.
+router.get('/:id/rocks', async (req, res, next) => {
+  try {
+    const result = await pool.query(
+      `SELECT rc.rock_number,
+              COALESCE(
+                STRING_AGG(ra.display_name, ', ' ORDER BY ra.display_name),
+                ''
+              ) AS artists
+         FROM catalog rc
+         JOIN artist_link ral ON rc.rc_key = ral.rc_key
+         JOIN artist ra ON ral.ra_key = ra.ra_key
+        WHERE rc.rc_key IN (SELECT rc_key FROM artist_link WHERE ra_key = $1)
+        GROUP BY rc.rock_number
+        ORDER BY rc.rock_number DESC`,
+      [req.params.id]
     );
     res.json(result.rows);
   } catch (err) {

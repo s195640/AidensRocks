@@ -54,6 +54,8 @@ describe('All Rocks stats [C-stats]', () => {
     expect(body.statesTable.map((s) => s.name).sort()).toEqual(['Ohio', 'Utah']);
     expect(body.usStates).toBe(2);
     expect(body.countriesTable.map((c) => c.name)).toEqual(['United States']);
+    // ra_key: the admin dashboard opens an artist's rocks with it.
+    expect(body.artistsTable.find((a) => a.name === 'Ashley').ra_key).toBe(1);
   });
 });
 

@@ -3,11 +3,16 @@ import { useEffect, useState } from "react";
 import styles from "./Users.module.css";
 import UserTable from "./user-table/UserTable";
 import UserCreateEditDlg from "./user-create-edit-dlg/UserCreateEditDlg";
+import RocksGalleryDlg, { artistRocksUrl } from "../../components/rocks-gallery-dlg/RocksGalleryDlg";
 
 const Users = () => {
   const [users, setUsers] = useState([]);
   const [dialogOpen, setDialogOpen] = useState(false);
   const [editingUser, setEditingUser] = useState(null);
+  // The artist whose rocks are shown; kept after closing so the dialog
+  // can animate out with its title.
+  const [rocksArtist, setRocksArtist] = useState(null);
+  const [rocksOpen, setRocksOpen] = useState(false);
   const [sortConfig, setSortConfig] = useState({ key: "ra_key", direction: "asc" });
 
   const fetchUsers = async () => {
@@ -105,6 +110,18 @@ const Users = () => {
         requestSort={requestSort}
         onEdit={openDialog}
         onDelete={handleDelete}
+        onShowRocks={(artist) => {
+          setRocksArtist(artist);
+          setRocksOpen(true);
+        }}
+      />
+
+      <RocksGalleryDlg
+        isOpen={rocksOpen}
+        onClose={() => setRocksOpen(false)}
+        title={rocksArtist ? `Rocks painted by ${rocksArtist.display_name}` : ""}
+        url={rocksArtist ? artistRocksUrl(rocksArtist.ra_key) : null}
+        emptyText="No rocks are linked to this artist yet."
       />
 
       <UserCreateEditDlg

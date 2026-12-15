@@ -74,6 +74,7 @@ const ROUTES = [
 
   // admin
   ['GET', '/api/users', 'admin'],
+  ['GET', `/api/users/${X}/rocks`, 'admin'],
   ['POST', '/api/users', 'admin'],
   ['PUT', `/api/users/${X}`, 'admin'],
   ['DELETE', `/api/users/${X}`, 'admin'],

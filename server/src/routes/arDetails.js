@@ -31,8 +31,10 @@ router.get("/", async (req, res) => {
     const statesRes = await client.query(`select count(distinct state) from journey where country IN ('United States', 'United States of America') and ${VISIBLE}`);
 
     // --- Detailed tables ---
+    // ra_key lets the admin dashboard open an artist's rocks.
     const artistsTable = await client.query(`
-      SELECT ra.display_name AS name,
+      SELECT ra.ra_key,
+             ra.display_name AS name,
 	  		     ra.relation,
              COUNT(ral.rc_key) AS rocks
       FROM Artist ra

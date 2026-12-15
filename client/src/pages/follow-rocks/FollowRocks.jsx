@@ -234,7 +234,21 @@ const FollowRocks = () => {
               const isFollowed = followedNumbers.has(r.rock_number);
               return (
                 <li key={r.rock_number} className={styles.resultRow}>
-                  <RockPhoto rockNumber={r.rock_number} thumb alt="" className={styles.thumb} />
+                  {/* Opens the same enlarged view as the followed-rocks
+                      table. Search rows carry artists as one joined string
+                      (allrocks), LightboxRock wants [{ display_name }]. */}
+                  <RockPhoto
+                    rockNumber={r.rock_number}
+                    thumb
+                    alt=""
+                    className={styles.thumb}
+                    onClick={() =>
+                      setLightboxRock({
+                        rock_number: r.rock_number,
+                        artists: r.artists ? [{ display_name: r.artists }] : [],
+                      })
+                    }
+                  />
                   <span className={styles.resultText}>
                     <strong>Rock {r.rock_number}</strong>
                     {r.artists && <span> · {r.artists}</span>}
