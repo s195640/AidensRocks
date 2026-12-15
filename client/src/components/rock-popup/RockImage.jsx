@@ -1,5 +1,6 @@
 import { useState } from "react";
 import RockPopup from "./RockPopup";
+import RockPhoto from "../rock-photo/RockPhoto";
 import "./RockImage.css";
 
 const RockImage = ({ rockNumber, totalTrips, startDate, latestDate, artists = [] }) => {
@@ -13,12 +14,11 @@ const RockImage = ({ rockNumber, totalTrips, startDate, latestDate, artists = []
     setIsDialogOpen(false);
   };
 
-  const rockImagePath = `/media/catalog/${rockNumber}/a.webp`;
-
   return (
     <>
       <div className="rock-image-container" onClick={handleImageClick}>
-        <img src={rockImagePath} alt="Rock" className="rock-image" />
+        {/* The full a.webp, shown at 50px (sharper than a_sm on high-DPI screens). */}
+        <RockPhoto rockNumber={rockNumber} compact alt="Rock" className="rock-image" />
       </div>
 
       {isDialogOpen && (

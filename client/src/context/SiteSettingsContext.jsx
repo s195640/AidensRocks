@@ -1,5 +1,5 @@
 import { createContext, useCallback, useContext, useEffect, useState } from "react";
-import axios from "axios";
+import { getWithRetry } from "../utils/getWithRetry";
 
 // Site-wide values from the `setting` table (GET /api/site-settings, the
 // public allow-list in server/src/utils/siteSettings.js), loaded once per
@@ -16,8 +16,7 @@ export const SiteSettingsProvider = ({ children }) => {
 
   const refresh = useCallback(
     () =>
-      axios
-        .get("/api/site-settings")
+      getWithRetry("/api/site-settings")
         .then((res) => setSettings({ ...EMPTY, ...res.data }))
         .catch((err) => console.error("Couldn't load site settings:", err)),
     []

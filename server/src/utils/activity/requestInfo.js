@@ -42,10 +42,19 @@ function geoFor(ip) {
   };
 }
 
+// The visitor's IP and rough location, for the visit counter
+// (POST /api/rock-count) and rock uploads (handleTracking). Until 0.21.7 the
+// page looked these up itself with /api/ip and /api/location on every load
+// and sent them back, so whatever it sent was stored.
+function ipAndGeo(req) {
+  const ip = clientIp(req) || null;
+  return { ipAddress: ip, geo: ip ? geoFor(ip) : null };
+}
+
 // Crawlers and headless tools that run JavaScript. Most bots never run the
 // tracker at all; these are the ones that do.
 const BOT_RE = /bot|crawl|spider|slurp|headless|lighthouse|pingdom|uptime|monitor|preview|facebookexternalhit|embedly|python-requests|curl\/|wget/i;
 
 const isBotUserAgent = (ua) => !ua || BOT_RE.test(ua);
 
-module.exports = { clientIp, isInternalRequest, geoFor, isBotUserAgent };
+module.exports = { clientIp, isInternalRequest, geoFor, ipAndGeo, isBotUserAgent };

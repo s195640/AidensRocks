@@ -1,5 +1,6 @@
 import Lightbox from "yet-another-react-lightbox";
 import "yet-another-react-lightbox/styles.css";
+import RockPhoto from "../rock-photo/RockPhoto";
 import styles from "./LightboxRock.module.css";
 
 export default function LightboxRock({ open, onClose, imageSrc }) {
@@ -21,11 +22,7 @@ export default function LightboxRock({ open, onClose, imageSrc }) {
         slide: ({ slide }) => (
           <div className={styles.slideContainer}>
             <div className={styles.topText}>{slide.artist ? `Artist: ${slide.artist}` : ''}</div>
-            <img
-              src={slide.src}
-              alt=""
-              className={styles.image}
-            />
+            <RockPhoto rockNumber={slide.rockNumber} alt="" className={styles.image} />
             <div className={styles.bottomText}>Rock: {slide.rockNumber}</div>
           </div>
         ),

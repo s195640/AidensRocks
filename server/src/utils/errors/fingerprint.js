@@ -49,6 +49,15 @@ const hash = (...parts) => crypto.createHash('sha256').update(parts.join('|')).d
 
 const clip = (s, n) => String(s ?? '').slice(0, n);
 
+// Which error boundary caught a crash (the client ErrorBoundary's `where`),
+// in words. Only "page" replaces the whole page; the others hide or replace
+// just their own part. A Map: `where` comes from the browser.
+const CRASH_PARTS = new Map([
+  ['page', 'Page'],
+  ['map', 'Map'],
+  ['music', 'Music player'],
+]);
+
 // Browser error event -> { fingerprint, title }. `event` is a cleaned
 // site_event ({ type, target_id, meta }).
 function forClientEvent({ type, target_id: targetId, meta = {} }) {
@@ -59,11 +68,19 @@ function forClientEvent({ type, target_id: targetId, meta = {} }) {
         fingerprint: hash(type, normalizeMessage(m.message), topFrame(m.stack) || stripBuildHash(String(m.source || '').split('/').pop())),
         title: clip(m.message || 'JavaScript error', 300),
       };
-    case 'render_crash':
+    case 'render_crash': {
+      const where = clip(m.where || 'page', 40);
+      const part = CRASH_PARTS.get(where) || `Part of the page (${where})`;
       return {
-        fingerprint: hash(type, normalizeMessage(m.message), topFrame(m.stack)),
-        title: clip(`Page crashed: ${m.message || 'unknown error'}`, 300),
+        // A page crash keeps the fingerprint it always had; a crash in one
+        // part (the map, the music player) is its own group.
+        fingerprint:
+          where === 'page'
+            ? hash(type, normalizeMessage(m.message), topFrame(m.stack))
+            : hash(type, where, normalizeMessage(m.message), topFrame(m.stack)),
+        title: clip(`${part} crashed: ${m.message || 'unknown error'}`, 300),
       };
+    }
     case 'error_shown':
       return {
         fingerprint: hash(type, targetId || ''),
@@ -76,6 +93,12 @@ function forClientEvent({ type, target_id: targetId, meta = {} }) {
     case 'map_tile_error':
       return { fingerprint: hash(type, targetId || ''), title: clip(`Map tiles failing: ${targetId}`, 300) };
     case 'load_error': {
+      // Several requests on one page failing at once with no answer (the
+      // browser's "connection lost", client utils/activity.js): the
+      // visitor's connection, so one group whichever requests they were.
+      if (m.connection_lost) {
+        return { fingerprint: hash(type, 'connection_lost'), title: 'Connection lost: several requests failed at once' };
+      }
       const what = m.status ? String(m.status) : 'network error';
       return {
         fingerprint: hash(type, m.method || '', pathPattern(targetId), what),
@@ -87,6 +110,15 @@ function forClientEvent({ type, target_id: targetId, meta = {} }) {
   }
 }
 
+// How a server error's title starts, by kind (request titles are the route).
+const SERVER_TITLES = {
+  background: 'Background job failed',
+  email: 'Email failed',
+  process: 'Unhandled error',
+  crash: 'Server crashed',
+  database: 'Database connection lost',
+};
+
 // Server error -> { fingerprint, title }.
 function forServerError({ kind, method, route, status, message, stack }) {
   if (kind === 'request') {
@@ -97,7 +129,7 @@ function forServerError({ kind, method, route, status, message, stack }) {
   }
   return {
     fingerprint: hash(`server_${kind}`, normalizeMessage(message), topFrame(stack, { withFunction: true })),
-    title: clip(`${kind === 'email' ? 'Email failed' : kind === 'process' ? 'Unhandled error' : 'Background job failed'}: ${message}`, 300),
+    title: clip(`${SERVER_TITLES[kind] || SERVER_TITLES.background}: ${message}`, 300),
   };
 }
 

@@ -6,6 +6,7 @@ const createThumbnails = require('../convert-to-webp/createThumbnails');
 const processVideo = require('../processVideo');
 const sendEmail = require('../sendEmail');
 const notifyFollowers = require('./notifyFollowers');
+const pickEmailAttachments = require('./pickEmailAttachments');
 const { renderEmailTemplate } = require('../emailTemplates');
 const db = require('../../db/pool');
 const recordServerError = require('../errors/recordServerError');
@@ -34,6 +35,12 @@ async function sendToAdmin(addresses, { subject, html, attachments }) {
     attachments,
   });
 }
+
+// Gmail refuses an email over 25 MB, and attachments grow by about a third
+// when encoded, so the new-journey email carries at most this much of the
+// photos. Uploads have no file count limit (500 MB in all), so the rest are
+// counted in the email instead.
+const EMAIL_ATTACH_MAX_BYTES = 15 * 1024 * 1024;
 
 const escapeHtml = (v) =>
   String(v ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -204,22 +211,23 @@ async function processImagesInBackground(baseDir, name, safeRockNumber, commentS
 
     const subject = rendered.subject;
 
-    // --- Collect attachments from webpDir ---
+    // --- Attach the converted photos, in upload order, up to
+    // EMAIL_ATTACH_MAX_BYTES ---
     let attachments = [];
+    let notAttached = 0;
     try {
-      const files = await fs.readdir(webpDir);
-      attachments = files.map(file => ({
-        filename: file,
-        path: path.join(webpDir, file),
-      }));
+      ({ attachments, notAttached } = await pickEmailAttachments(webpDir, EMAIL_ATTACH_MAX_BYTES));
     } catch (err) {
       console.warn(`⚠️ Could not attach images from ${webpDir}:`, err.message);
     }
+    const notAttachedNote = notAttached
+      ? `<p>${notAttached} more photo(s) aren't attached, to keep this email under the size limit. See them in Admin &rarr; Journey (journey #${rpsKey}).</p>`
+      : '';
 
     // --- Send notification email (New Rock Journey's Sender / Send To) ---
     await sendToAdmin(rendered, {
       subject: failures.length ? `[${failures.length} FILE(S) FAILED] ${subject}` : subject,
-      html: (failureNote ? failureBox(failureNote.html) : '') + rendered.html,
+      html: (failureNote ? failureBox(failureNote.html) : '') + rendered.html + notAttachedNote,
       attachments,
     });
 

@@ -114,7 +114,7 @@ Plan: `regression-testing-plan.md` (IDs below refer to it).
 - the lockout-as-denial-of-service risk
 - open CORS and the 100 MB JSON body limit
 - size cap on admin email attachments
-- the spoofable `/api/ip` header
+- the spoofable `/api/ip` header. Settled in 0.21.7 (`site-health-fixes/summary-issue-log.md` 5d): visits and uploads store the server's own reading, and `/api/ip` is only kept for pages from before that deploy.
 - "email sent before DB update" ordering in rock-request and catch-up sends
 - `album reorder-all` ignoring hidden albums
 - `journeyAdmin` toggle not validating `show`

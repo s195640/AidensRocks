@@ -5,6 +5,7 @@ const morgan = require('morgan');
 const recordAppVersion = require('./utils/recordAppVersion');
 const { errorCapture } = require('./middleware/errorCapture');
 const recordServerError = require('./utils/errors/recordServerError');
+const { recordCrashAndExit } = require('./utils/errors/crashHandler');
 const { startScheduledJobs } = require('./utils/scheduledJobs');
 
 require('dotenv').config();
@@ -78,7 +79,9 @@ app.use("/api/admin/honoring-aiden", require("./routes/honoringAidenAdmin"));
 app.use("/api/admin/accounts", require("./routes/accountsAdmin"));
 app.use("/api/follows", require("./routes/follows"));
 
-// Health Check
+// Health checks: /api/health (database + media, reachable through nginx, for
+// an uptime monitor) and the old /health (inside Docker only).
+app.use('/api/health', require('./routes/health'));
 app.get('/health', (req, res) => res.send('OK'));
 
 // Global error handler: 4xx for client errors (bad JSON, too large, upload
@@ -95,6 +98,11 @@ if (require.main === module) {
     console.error('Unhandled promise rejection:', reason);
     recordServerError(reason instanceof Error ? reason : new Error(String(reason)), { kind: 'process' });
   });
+  // A thrown error nothing caught: record it, then stop, and Docker starts
+  // the server again (utils/errors/crashHandler.js).
+  process.on('uncaughtException', (err) => {
+    recordCrashAndExit(err);
+  });
 
   const PORT = process.env.PORT || 8000;
   app.listen(PORT, '0.0.0.0', () => {
@@ -102,6 +110,8 @@ if (require.main === module) {
     recordAppVersion();
     // Daily error summary; only where RUN_SCHEDULED_JOBS=true (one prod node).
     startScheduledJobs();
+    // Errors the last crash couldn't record because the database was down.
+    recordServerError.loadSavedErrors();
   });
 }
 

@@ -3,11 +3,11 @@ const router = express.Router();
 const pool = require('../db/pool');
 const safeRollback = require('../utils/db/safeRollback');
 const { publicCounterLimiter } = require('../middleware/publicFormLimiter');
+const { ipAndGeo } = require('../utils/activity/requestInfo');
 
 router.post('/rock-count', publicCounterLimiter, async (req, res) => {
   const {
     rock_qr_number = 'unknown',
-    ipAddress,
     userAgent,
     window,
     screen,
@@ -19,8 +19,10 @@ router.post('/rock-count', publicCounterLimiter, async (req, res) => {
     referrer,
     cookiesEnabled,
     session_id,
-    geo,
   } = req.body;
+  // From the request, not the body. Pages from before 0.21.7 still send
+  // their own (looked up with /api/ip and /api/location); they're ignored.
+  const { ipAddress, geo } = ipAndGeo(req);
 
   let client;
 

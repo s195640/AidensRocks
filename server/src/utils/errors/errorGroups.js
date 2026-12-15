@@ -2,7 +2,9 @@
 // through noteError, which creates its group the first time and reopens a
 // group marked "fixed" that happens again on a version at or after the fix.
 // It sends the new-error email for a New group that hasn't been alerted
-// since it became New -- at most once per group per 24 hours. Never throws.
+// since it became New -- at most once per group per 24 hours. Never throws:
+// resolves to false when the database couldn't be updated (recordServerError
+// then tries again later).
 //
 // The alert is decided per occurrence, not by the group's first one: a group
 // first seen on internal traffic (no alert) or from an upload failure
@@ -40,20 +42,20 @@ async function noteError(g) {
       g.fingerprint,
     ]);
     const group = rows[0];
-    if (!group) return;
+    if (!group) return true;
     if (group.status === 'fixed') {
       const seen = parseVersion(g.context?.version);
       const fixed = parseVersion(group.fixed_in_version);
-      if (seen && fixed && olderThan(seen, fixed)) return;
+      if (seen && fixed && olderThan(seen, fixed)) return true;
       await db.query(
         `UPDATE error_group SET status = 'new', status_changed_at = NOW()
          WHERE fingerprint = $1 AND status = 'fixed'`,
         [g.fingerprint]
       );
     } else if (group.status !== 'new') {
-      return; // Known: you've seen it, no alerts
+      return true; // Known: you've seen it, no alerts
     }
-    if (!g.alert) return;
+    if (!g.alert) return true;
 
     // Claim the alert first, so two errors arriving together send one email:
     // a New group not alerted since it became New, at most once a day.
@@ -66,8 +68,10 @@ async function noteError(g) {
       [g.fingerprint]
     );
     if (claimed.rowCount > 0) await sendNewErrorEmail(g);
+    return true;
   } catch (err) {
     logError('Error tracking: could not update error_group:', err.message);
+    return false;
   }
 }
 

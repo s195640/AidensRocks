@@ -1117,7 +1117,7 @@ ALTER TABLE public.site_event OWNER TO postgres;
 CREATE TABLE IF NOT EXISTS public.server_error (
     id           uuid PRIMARY KEY,
     created_at   timestamptz NOT NULL DEFAULT CURRENT_TIMESTAMP,
-    kind         character varying(20) NOT NULL,   -- request | background | email | process
+    kind         character varying(20) NOT NULL,   -- request | background | email | process | crash | database
     visit_id     uuid,                             -- X-Visit-Id from the browser, if any
     account_id   integer,
     is_admin     boolean NOT NULL DEFAULT false,

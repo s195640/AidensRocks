@@ -1,9 +1,8 @@
 // RockPopup.jsx
+import RockPhoto from "../rock-photo/RockPhoto";
 import "./RockPopup.css";
 
 const RockPopup = ({ rockNumber, totalTrips, startDate, latestDate, artists = [], onClose }) => {
-  const rockImagePath = `/media/catalog/${rockNumber}/a.webp`;
-
   return (
     <div className="dialog-backdrop" onClick={onClose}>
       <div className="rock-dialog" onClick={(e) => e.stopPropagation()}>
@@ -23,11 +22,7 @@ const RockPopup = ({ rockNumber, totalTrips, startDate, latestDate, artists = []
         )}
 
         <div className="rock-image-wrapper">
-          <img
-            src={rockImagePath}
-            alt="Full Rock"
-            className="dialog-rock-image"
-          />
+          <RockPhoto rockNumber={rockNumber} alt="Full Rock" className="dialog-rock-image" />
         </div>
 
         <div className="dialog-details">

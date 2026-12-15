@@ -2,6 +2,7 @@ import { useMemo, useState } from "react";
 import Table from "../../../../components/simple-components/table/Table";
 import { FaEdit, FaTrash } from "react-icons/fa";
 import Dialog from "../../../../components/simple-components/dialog/Dialog";
+import RockPhoto from "../../../../components/rock-photo/RockPhoto";
 import { formatLocalDateTime } from "../../../../utils/localDate";
 import styles from "./JourneyAdminTable.module.css";
 
@@ -112,12 +113,14 @@ const JourneyAdminTable = ({
         if (!(Number(post.rock_number) > 0)) return null;
         return (
           <div style={{ display: "flex", justifyContent: "center", alignItems: "center" }}>
-            <img
-              src={`/media/catalog/${post.rock_number}/a_sm.webp`}
+            {/* The "no photo yet" stone (it used to be hidden) flags a post
+                for a rock that has no catalog photo, or isn't in the catalog. */}
+            <RockPhoto
+              rockNumber={post.rock_number}
+              thumb
               alt=""
               className={styles.thumb}
               onClick={() => openImageDialog(post.rock_number)}
-              onError={(e) => (e.target.style.display = "none")}
               style={{ cursor: "pointer" }}
             />
           </div>

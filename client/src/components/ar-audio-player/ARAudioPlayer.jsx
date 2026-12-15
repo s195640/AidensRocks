@@ -1,11 +1,12 @@
-import axios from "axios";
 import AudioPlayer from "react-modern-audio-player";
+import { StyleSheetManager } from "styled-components";
 import { useState, useEffect, useLayoutEffect, useRef } from "react";
 import CustomCloseComponent from "./CustomCloseComponent";
 import CustomLyricsComponent from "./CustomLyricsComponent";
 import PlayCountTracker from "./PlayCountTracker";
 import PlayGuard from "./PlayGuard";
 import Dialog from "../simple-components/dialog/Dialog";
+import { getWithRetry } from "../../utils/getWithRetry";
 import styles from "./ARAudioPlayer.module.css";
 
 const mobile = {
@@ -77,7 +78,7 @@ const ARAudioPlayer = () => {
   const fetchSongs = async () => {
     setLoading(true);
     try {
-      const { data } = await axios.get("/api/music");
+      const { data } = await getWithRetry("/api/music");
 
       // Filter out hidden songs
       const visibleSongs = Array.isArray(data)
@@ -117,14 +118,14 @@ const ARAudioPlayer = () => {
 
   const playerMounted = !loading && showPlayer && songs.length > 0;
 
-  // The player sits in the footer of every page and gives its <audio> no
-  // preload, so every page view downloaded the first song's mp3 even when
-  // nobody pressed play (mobile data, and a "Broken audio" report whenever
-  // a phone's connection dropped mid-download). react-modern-audio-player
-  // has no preload option. A layout effect runs in the same task as the
-  // commit that set src, before the browser starts fetching, so "none"
-  // takes effect. Pressing play loads the song; the duration shows once it
-  // has.
+  // The player sits in the footer of every page, and its song shouldn't be
+  // downloaded until play is pressed (mobile data, and a "Broken audio"
+  // report whenever a download failed or broke off).
+  // react-modern-audio-player has no preload option. A layout effect runs in
+  // the same task as the commit that set src, before the browser starts
+  // fetching, so "none" takes effect. The library's hidden waveform would
+  // still download the song on every page view; PlayGuard stops that.
+  // Pressing play loads the song, and the duration shows once it has loaded.
   useLayoutEffect(() => {
     const audio = playerRef.current?.querySelector("audio");
     if (audio) audio.preload = "none";
@@ -144,9 +145,19 @@ const ARAudioPlayer = () => {
   if (!showPlayer) return null;
   if (songs.length <= 0) return null;
 
+  // react-modern-audio-player styles itself with styled-components, which in
+  // a production build writes its rules through its <style> tag's stylesheet
+  // object. Some browsers leave that tag without one (an extension, an
+  // injected content policy, some automated browsers): styled-components
+  // then throws "error 17" and the player's error boundary hides it.
+  // disableCSSOMInjection writes the rules as text instead, as it already
+  // does in development, which never needs that object. (styled-components
+  // is a direct dependency at the player's 5.x so there's one copy, and this
+  // reaches the player's components.)
   return (
     <>
       <div ref={playerRef} className={styles.playerGuard}>
+      <StyleSheetManager disableCSSOMInjection>
       <AudioPlayer
         playList={songs}
         activeUI={{
@@ -180,6 +191,7 @@ const ARAudioPlayer = () => {
           <PlayGuard />
         </AudioPlayer.CustomComponent>
       </AudioPlayer>
+      </StyleSheetManager>
       </div>
 
       <Dialog

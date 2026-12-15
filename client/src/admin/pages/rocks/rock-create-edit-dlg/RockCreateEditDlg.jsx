@@ -4,6 +4,7 @@ import jsQR from "jsqr";
 import styles from "./RockCreateEditDlg.module.css";
 import Dialog from "../../../../components/simple-components/dialog/Dialog";
 import LightboxRock from "../../../../components/lightbox-rock/LightboxRock";
+import RockPhoto from "../../../../components/rock-photo/RockPhoto";
 import RockRequestInfoDialog from "../rock-request-info-dlg/RockRequestInfoDialog";
 import RockJourneyDialog from "../../../../components/rock-map/rock-journey-dialog/RockJourneyDialog";
 import ToggleSwitch from "../../../../components/simple-components/toggle-switch/ToggleSwitch";
@@ -490,8 +491,9 @@ const RockCreateEditDlg = ({ isOpen, onClose, onSave, artists, selectedRock, roc
             <label>Rock Number*</label>
             <div className={styles.rockNumberRow}>
               <input type="number" value={rockNumber} onChange={(e) => setRockNumber(e.target.value)} required disabled />
-              <img
-                src={`/media/catalog/${selectedRock.rock_number}/a_sm.webp`}
+              <RockPhoto
+                rockNumber={selectedRock.rock_number}
+                thumb
                 alt="current rock"
                 className={styles.existingImage}
                 onClick={openImageDialog}

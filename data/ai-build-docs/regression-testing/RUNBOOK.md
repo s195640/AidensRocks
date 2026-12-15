@@ -62,6 +62,10 @@ The **browser run** reseeds once at start.
 - **Hidden content:** hidden album 2, hidden photo 2 and hidden song 2.
 - **Honoring Aiden:** published entry `about-aiden` and draft entry `draft-entry`.
 
+**Journeys added by the browser run** (`client/e2e/upload.spec.js`):
+- **Rock 101:** the end-to-end test adds a third stop through the real form, checks it on Track the Rocks and in the family's email, then deletes it the way Admin → Journey does. Later tests still see the seeded two trips.
+- **Rock 0:** the 12-photo test leaves a journey behind. Rock 0 uploads are never published (`processImagesInBackground`), so the public pages don't change.
+
 **Accounts:** `admin@` (level 50), `user@` (20), `creator@` (30), `unverified@` (10) and `locked@` (locked), all `@example.com` with password `Test-Passw0rd!`.
 
 ## Layout

@@ -25,6 +25,7 @@ const PERF_DELAY_MS = 3000;
 const SLOW_REQUEST_MS = 10000;
 const TILE_REPORT_DELAY_MS = 3000;
 const MEDIA_REPORT_DELAY_MS = 3000;
+const DROP_REPORT_DELAY_MS = 3000;
 const SITE_LOGO_PATH = "/logo.webp"; // components/navbar/Navbar.jsx
 const DEVICE_KEY = "ar_device_id";
 const VISIT_KEY = "ar_visit";
@@ -362,25 +363,37 @@ export function skipPageView(path = window.location.pathname) {
 
 // ------------------------------------------------------------------ errors
 const NOISE_RE = /ResizeObserver loop|Script error\.?$|^Non-Error promise rejection/i;
-const EXTENSION_RE = /^(chrome|moz|safari(-web)?)-extension:/i;
+// A browser extension's script, by its address. Safari hides an extension's
+// address behind webkit-masked-url://hidden/.
+const EXTENSION_RE = /^((chrome|moz|safari(-web)?)-extension|webkit-masked-url):/i;
+// An extension's messaging failing inside the page: Safari's "Invalid call
+// to runtime.sendMessage(). Tab not found." and "No Listener: tabs:...",
+// Chrome's "Extension context invalidated" and "Receiving end does not
+// exist". Safari can leave no stack at all, so the message is all there is.
+// The site never calls extension APIs itself.
+const EXTENSION_MESSAGE_RE = /\bruntime\.sendMessage\b|\bNo Listener: tabs:|Extension context invalidated|Receiving end does not exist/i;
 // Scripts the Facebook/Instagram in-app browser injects (e.g. its
 // navigation_performance_logger throwing on unload), matched anywhere in a stack.
 const IN_APP_BROWSER_RE = /iabjs:\/\//i;
-// Our code always runs from /assets/ (prod) or /src/, /node_modules/,
-// /@vite/... (dev). A stack whose frames all point elsewhere -- usually the
-// page URL itself, from a script an in-app browser or extension injected --
-// isn't ours to fix.
-const OWN_CODE_RE = /\/(assets|src|node_modules|@[\w-]+)\//;
+// Our code always runs over http(s) from /assets/ (prod) or /src/,
+// /node_modules/, /@vite/... (dev). A stack whose frames all point elsewhere
+// isn't ours to fix: the page URL itself (a script an in-app browser
+// injected), or an extension (chrome-extension://...,
+// webkit-masked-url://hidden/...). Frames of any scheme count.
+const OWN_CODE_RE = /^https?:\/\/[^/]+\/(assets|src|node_modules|@[\w-]+)\//i;
+const FRAME_RE = /[a-z][\w+.-]*:\/\/[^\s()]+:\d+:\d+/gi;
 function isForeignStack(stack) {
-  const frames = typeof stack === "string" ? stack.match(/https?:\/\/[^\s()]+:\d+:\d+/g) : null;
+  const frames = typeof stack === "string" ? stack.match(FRAME_RE) : null;
   return !!frames && !frames.some((f) => OWN_CODE_RE.test(f));
 }
 const clip = (s, n) => (typeof s === "string" ? s.slice(0, n) : null);
 
-function trackError(type, key, meta, targetId = null) {
+// `path` is the page it happened on, when that isn't the current one (a
+// report held back for a moment).
+function trackError(type, key, meta, targetId = null, path = undefined) {
   if (page?.untracked || pageErrors.size >= MAX_ERRORS_PER_PAGE || pageErrors.has(key)) return;
   pageErrors.add(key);
-  track(type, { targetId, meta: { ...meta, app_version: __APP_VERSION__ } });
+  track(type, { targetId, path, meta: { ...meta, app_version: __APP_VERSION__ } });
 }
 
 function onWindowError(event) {
@@ -388,6 +401,7 @@ function onWindowError(event) {
   const source = event.filename || "";
   if (
     NOISE_RE.test(message) ||
+    EXTENSION_MESSAGE_RE.test(message) ||
     EXTENSION_RE.test(source) ||
     IN_APP_BROWSER_RE.test(`${source}\n${event.error?.stack || ""}`) ||
     isForeignStack(event.error?.stack)
@@ -407,7 +421,14 @@ function onRejection(event) {
   if (reason?.isAxiosError) return; // reported as load_error
   const message = reason?.message || String(reason ?? "");
   const stack = reason?.stack || "";
-  if (NOISE_RE.test(message) || EXTENSION_RE.test(stack) || IN_APP_BROWSER_RE.test(stack) || isForeignStack(stack)) return;
+  if (
+    NOISE_RE.test(message) ||
+    EXTENSION_MESSAGE_RE.test(message) ||
+    EXTENSION_RE.test(stack) ||
+    IN_APP_BROWSER_RE.test(stack) ||
+    isForeignStack(stack)
+  )
+    return;
   trackError("client_error", `rejection|${message}`, {
     message: clip(message, 500),
     stack: clip(reason?.stack, 2000),
@@ -469,6 +490,12 @@ function onAxiosResponse(response) {
   return response;
 }
 
+// No answer, a timeout, or a gateway/Cloudflare error (502-504, 520-527):
+// the connection or the host failed, not the request. The rock upload
+// sends those again (UploadRockForm.jsx).
+export const isConnectionFailure = (status) =>
+  status === 0 || status === 408 || (status >= 502 && status <= 504) || (status >= 520 && status <= 527);
+
 // Failed requests that matter to a visitor: no answer at all, any server
 // error, a rate limit (429), too large (413), a timeout (408), or a rejected
 // submit (400 on anything but a GET). 401/403/404 are normal app behavior
@@ -479,6 +506,51 @@ function isLoadError(status, method) {
   return status === 400 && method !== "GET";
 }
 
+// When a visitor's connection drops, every request in flight fails at once
+// with no answer, and each one became its own Site Health group (one per
+// API path). So a request that got no answer is held for a moment. On its
+// own it's reported as before (that path may really be failing). Two or
+// more become one "connection lost" for the page, and any more on that page
+// are the same drop.
+let drops = null; // { viewId, path, requests: [{ method, target, code }], timer }
+let connectionLostView = null; // the page view that already reported one
+
+function noteDroppedRequest(method, target, code) {
+  if (page && connectionLostView === page.viewId) return;
+  if (!drops) {
+    drops = {
+      viewId: page?.viewId ?? null,
+      path: window.location.pathname,
+      requests: [],
+      timer: setTimeout(reportDrops, DROP_REPORT_DELAY_MS),
+    };
+  }
+  drops.requests.push({ method, target, code: code || null });
+}
+
+// Also run straight away when the page is hidden or left, so held reports
+// go out with that last send.
+function reportDrops() {
+  if (!drops) return;
+  const { viewId, path, requests, timer } = drops;
+  drops = null;
+  clearTimeout(timer);
+  if (requests.length === 1) {
+    const [{ method, target, code }] = requests;
+    trackError("load_error", `${method}|${target}|0`, { method, status: 0, code }, target, path);
+    return;
+  }
+  connectionLostView = viewId;
+  const list = [...new Set(requests.map((r) => `${r.method} ${r.target}`))];
+  trackError(
+    "load_error",
+    "connection_lost",
+    { connection_lost: true, status: 0, count: requests.length, message: clip(list.join(", "), 500) },
+    null,
+    path
+  );
+}
+
 // Only observes: returns the original error unchanged, so every existing
 // catch block, retry button and the 401 sign-out behave exactly as before.
 function onAxiosError(error) {
@@ -487,9 +559,14 @@ function onAxiosError(error) {
     const status = error.response?.status ?? 0;
     const method = (error.config?.method || "get").toUpperCase();
     checkSlow(error.config, status);
+    // The caller will send this again (config.willRetry, set on every
+    // attempt but the last), so a connection failure is only reported if
+    // the last attempt fails too.
+    if (error.config?.willRetry && isConnectionFailure(status)) return Promise.reject(error);
     if (isLoadError(status, method) && !isBackgroundNetworkError(status, error.config)) {
       const target = apiPattern(error.config?.url);
-      trackError("load_error", `${method}|${target}|${status}`, { method, status, code: error.code || null }, target);
+      if (status === 0) noteDroppedRequest(method, target, error.code);
+      else trackError("load_error", `${method}|${target}|${status}`, { method, status, code: error.code || null }, target);
     }
   } catch {
     // observing only
@@ -530,6 +607,15 @@ export function reportShownError(code, message) {
 let tileErrors = new Map(); // host -> { count }
 let mediaBlocked = false; // the site logo failed: see onResourceError
 
+// <audio> elements something asked to play. The footer player fetches its
+// song only when play is pressed (ARAudioPlayer.jsx), so an audio failure
+// before that is nothing a visitor ran into. It was mostly an automated
+// browser on the home page.
+const playedAudio = new WeakSet();
+function onMediaPlay(event) {
+  if (event.target?.tagName === "AUDIO") playedAudio.add(event.target);
+}
+
 function onResourceError(event) {
   try {
     // Leaving the page cancels loads still in progress, and some browsers
@@ -541,6 +627,8 @@ function onResourceError(event) {
     if (!el || el === window || !el.tagName) return;
     const tag = el.tagName.toLowerCase();
     if (!["img", "video", "audio", "source"].includes(tag)) return;
+    const media = tag === "source" ? el.parentElement : el;
+    if (media?.tagName === "AUDIO" && !playedAudio.has(media)) return;
     const src = el.currentSrc || el.src || "";
     if (!src || /^(data|blob):/.test(src)) return;
     const url = new URL(src, window.location.href);
@@ -552,7 +640,10 @@ function onResourceError(event) {
       } else {
         const fresh = { count: 1 };
         tileErrors.set(url.host, fresh);
-        setTimeout(() => track("map_tile_error", { targetId: url.host, meta: { count: fresh.count } }), TILE_REPORT_DELAY_MS);
+        // Not from a client that blocks images (the logo check below).
+        setTimeout(() => {
+          if (!mediaBlocked) track("map_tile_error", { targetId: url.host, meta: { count: fresh.count } });
+        }, TILE_REPORT_DELAY_MS);
       }
       return;
     }
@@ -658,6 +749,7 @@ export function initActivity() {
     axios.interceptors.request.use(onAxiosRequest);
     axios.interceptors.response.use(onAxiosResponse, onAxiosError);
     window.addEventListener("error", onResourceError, true);
+    window.addEventListener("play", onMediaPlay, true); // media events don't bubble
 
     document.addEventListener("click", onLinkClick, true);
     document.addEventListener("auxclick", onLinkClick, true);
@@ -685,6 +777,7 @@ export function initActivity() {
           sendPerf();
           reportPage();
         }
+        reportDrops();
         flush({ leaving: true });
       } else {
         resumeTimers();
@@ -696,6 +789,7 @@ export function initActivity() {
       sendPerf();
       leaveTimers(); // open albums / journeys / songs send their close
       reportPage();
+      reportDrops();
       flush({ leaving: true });
     });
     // Restored from the back/forward cache: a fresh view of the same page.

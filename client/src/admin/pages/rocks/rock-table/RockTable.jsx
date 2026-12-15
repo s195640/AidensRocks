@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 import Table from "../../../../components/simple-components/table/Table";
 import RockRequestInfoDialog from "../rock-request-info-dlg/RockRequestInfoDialog";
 import RockJourneyDialog from "../../../../components/rock-map/rock-journey-dialog/RockJourneyDialog";
+import RockPhoto from "../../../../components/rock-photo/RockPhoto";
 import { FaEdit, FaTrash, FaClipboardList, FaHandHoldingHeart } from "react-icons/fa";
 import { ASSIGN_STATUSES } from "../assignStatuses";
 import styles from "./RockTable.module.css";
@@ -189,12 +190,14 @@ export default function RockTable({
     if (key === "image")
       return (
         <div style={{ display: "flex", justifyContent: "center", alignItems: "center" }}>
-          <img
-            src={`/media/catalog/${row.rock_number}/a_sm.webp`}
+          {/* A rock with no photo shows the "no photo yet" stone (it used to
+              be hidden), so it's easy to spot one that still needs a photo. */}
+          <RockPhoto
+            rockNumber={row.rock_number}
+            thumb
             alt=""
             className={styles.thumb}
             onClick={() => openImageDialog(row)}
-            onError={(e) => (e.target.style.display = "none")}
             style={{ cursor: "pointer" }}
           />
         </div>

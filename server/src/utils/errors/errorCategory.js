@@ -36,6 +36,7 @@ function errorCategory({ type, title }) {
   const t = String(title ?? '');
   switch (type) {
     case 'load_error':
+      if (t.startsWith('Connection lost')) return 'Connection drop'; // several at once (fingerprint.js)
       return requestCategory((t.match(/failed \(([^)]+)\)$/) || [])[1]);
     case 'error_shown': {
       const code = (t.match(/^Shown to visitor \(([^)]*)\)/) || [])[1] || '';
@@ -43,7 +44,10 @@ function errorCategory({ type, title }) {
       return code.endsWith('_load') ? "Couldn't load" : 'Message shown';
     }
     case 'render_crash':
-      return 'Page crash';
+      // The title starts with the part that crashed (fingerprint.js).
+      if (t.startsWith('Music player crashed')) return 'Player crash';
+      if (t.startsWith('Map crashed')) return 'Map crash';
+      return t.startsWith('Part of the page') ? 'Part crash' : 'Page crash';
     case 'client_error':
       return 'Script error';
     case 'media_error':
@@ -59,7 +63,11 @@ function errorCategory({ type, title }) {
     case 'server_email':
       return 'Email failed';
     case 'server_process':
+      return 'Unhandled error'; // logged; the server kept running
+    case 'server_crash':
       return 'Server crash';
+    case 'server_database':
+      return 'Database';
     default:
       return 'Other';
   }

@@ -247,6 +247,15 @@
   /* center text in container */
 }
 
+/* More than 10 files: fine, just slower (not an error) */
+.image-soft-note {
+  color: #555;
+  font-size: 0.7rem;
+  margin-bottom: 0.5rem;
+  text-align: center;
+  width: 100%;
+}
+
 /* Inner preview images flex container */
 .image-previews-flex {
   display: flex;

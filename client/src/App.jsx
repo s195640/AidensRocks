@@ -1,6 +1,5 @@
 import { lazy, Suspense, useEffect, useState } from "react";
 import { Route, Routes, useLocation } from "react-router-dom";
-import axios from "axios";
 import styles from "./App.module.css";
 import Footer from "./components/footer/Footer.jsx";
 import NavBar from "./components/navbar/Navbar.jsx";
@@ -30,6 +29,7 @@ import PAGE_PATHS from "./adminContent/pagePaths.js";
 import { PreviewProvider } from "./adminContent/PreviewContext.jsx";
 import { UnsavedChangesProvider } from "./context/UnsavedChangesContext.jsx";
 import { pageChanged } from "./utils/activity.js";
+import { getWithRetry } from "./utils/getWithRetry.js";
 import ErrorBoundary from "./components/error-boundary/ErrorBoundary.jsx";
 
 // The admin pages load on demand, so visitors to the public site never
@@ -80,8 +80,7 @@ function AppContent() {
   }, [location.pathname]);
 
   useEffect(() => {
-    axios
-      .get("/api/pages")
+    getWithRetry("/api/pages")
       .then((res) => {
         setPublicNavItems(
           res.data.map((p) => ({

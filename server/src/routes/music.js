@@ -10,6 +10,7 @@ const upload = require("../middleware/upload"); // new multer
 const { v4: uuidv4 } = require("uuid");
 const ensureDir = require('../utils/ensureDir');
 const convertToWebP = require('../utils/convert-to-webp/convertToWebP');
+const { writeSongFile } = require('../utils/music/songFile');
 const requireAdminAuth = require('../middleware/requireAdminAuth');
 const { optionalAuth } = require('../middleware/requireAuth');
 const includeHidden = require('../utils/includeHidden');
@@ -107,8 +108,9 @@ router.post("/", requireAdminAuth, upload.fields([{ name: "music_file" }, { name
     await convertToWebP(imageDest, path.join(webpDir, "lg.webp"), { width: 500, height: 500 });
     await convertToWebP(imageDest, path.join(webpDir, "sm.webp"), { width: 50, height: 50 });
 
-    // Copy to main folder as song.mp3
-    await fs.copy(audioDest, path.join(webpDir, "song.mp3"), { overwrite: true });
+    // Save as song.mp3 (the file the site plays) without the pictures
+    // embedded in it; the original in o/ keeps them (utils/music/songFile.js).
+    await writeSongFile(audioDest, path.join(webpDir, "song.mp3"));
 
     console.log("files moved and webp images created");
 
@@ -171,9 +173,10 @@ router.put("/:m_key", requireAdminAuth, upload.fields([{ name: "music_file" }, {
       // Move uploaded file into o directory
       await fs.move(audioFile.path, audioDest, { overwrite: true });
 
-      // Copy to main folder as song.mp3
+      // Save as song.mp3 (the file the site plays) without the pictures
+      // embedded in it; the original in o/ keeps them.
       const songDest = path.join(musicDir, "song.mp3");
-      await fs.copy(audioDest, songDest, { overwrite: true });
+      await writeSongFile(audioDest, songDest);
 
       console.log(`Audio updated: saved to ${audioDest} and copied to ${songDest}`);
     }

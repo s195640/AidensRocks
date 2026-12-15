@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
-import axios from "axios";
 import { usePreview } from "./PreviewContext";
+import { getWithRetry } from "../utils/getWithRetry";
 
 // Fetches a page's live published content normally, or its draft (via the
 // admin preview endpoint) when ?preview=1 is present. Callers should fall
@@ -20,8 +20,7 @@ export function usePageContent(slug) {
       ? `/api/admin/pages/${slug}/preview`
       : `/api/pages/${slug}/content`;
 
-    axios
-      .get(url)
+    getWithRetry(url)
       .then((res) => {
         if (!cancelled) setBody(res.data.body || "");
       })

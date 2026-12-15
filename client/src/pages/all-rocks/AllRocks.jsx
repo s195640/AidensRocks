@@ -1,5 +1,5 @@
 import axios from "axios";
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import useShownError from "../../utils/useShownError";
 import { RowsPhotoAlbum } from "react-photo-album";
 import Lightbox from "yet-another-react-lightbox";
@@ -19,6 +19,8 @@ import "yet-another-react-lightbox/plugins/thumbnails.css";
 import styles from "./AllRocks.module.css";
 import ContentBody from "../../components/content-body/ContentBody";
 import LabelValueDialog from "../../components/simple-components/label-value-dialog/LabelValueDialog";
+import RockPhoto from "../../components/rock-photo/RockPhoto";
+import { NO_PHOTO_SRC, rockPhotoSrc } from "../../components/rock-photo/noPhoto";
 
 export default function AllRocks() {
   const [loading, setLoading] = useState(true);
@@ -31,6 +33,13 @@ export default function AllRocks() {
   const [loadFailed, setLoadFailed] = useState(false);
   useShownError("allrocks_load", loadFailed && "The rocks couldn't be loaded right now.");
   const [attempt, setAttempt] = useState(0);
+  // Rocks whose tile found no photo, so the lightbox shows the same
+  // placeholder instead of its own broken-image icon.
+  const [missing, setMissing] = useState(() => new Set());
+  const markMissing = useCallback(
+    (rockNumber) => setMissing((prev) => (prev.has(rockNumber) ? prev : new Set(prev).add(rockNumber))),
+    []
+  );
 
   useEffect(() => {
     const loadData = async () => {
@@ -44,7 +53,7 @@ export default function AllRocks() {
 
         const rocks = rocksRes.data.map((r) => ({
           key: r.rock_number,
-          src: `/media/catalog/${r.rock_number}/a.webp`,
+          src: rockPhotoSrc(r.rock_number),
           width: 512,
           height: 512,
           title: `Rock: ${r.rock_number} (${r.artists || "UNKNOWN"})`,
@@ -160,11 +169,12 @@ export default function AllRocks() {
                 className={styles.photoContainer}
                 style={{ width, height }}
               >
-                <img
-                  src={photo.src}
+                <RockPhoto
+                  rockNumber={photo.key}
                   alt={photo.title}
                   className={styles.photoImage}
                   onClick={onClick}
+                  onMissing={markMissing}
                 />
                 <div className={styles.photoTitle}>{photo.title}</div>
               </div>
@@ -175,7 +185,7 @@ export default function AllRocks() {
         {/* Lightbox */}
         <Lightbox
           slides={filteredPhotos.map((p) => ({
-            src: p.src,
+            src: missing.has(p.key) ? NO_PHOTO_SRC : p.src,
             width: p.width,
             height: p.height,
             description: p.title,

@@ -13,8 +13,8 @@ import { MEDIA_ROOT } from '../setup/testEnv.mjs';
 const JOURNEYS_INBOX = 'journeys@aidensrocks.com';
 const FAILURES_INBOX = 'failures@aidensrocks.com';
 
-const upload = (fields, files = []) => {
-  const req = api().post('/api/upload-rock');
+const upload = (fields, files = [], headers = {}) => {
+  const req = api().post('/api/upload-rock').set(headers);
   for (const [k, v] of Object.entries(fields)) req.field(k, v);
   for (const f of files) req.attach('images', f.buffer, f.name);
   return req;
@@ -32,13 +32,26 @@ const baseFields = {
 
 beforeAll(clearMail);
 
+// What the page sends about the visitor. A page from before 0.21.7 also sent
+// the IP and location it had looked up (/api/ip, /api/location).
+const oldPageTracker = {
+  userAgent: 'Test Browser',
+  timezone: 'America/New_York',
+  ipAddress: '203.0.113.9',
+  geo: { country: 'XX', city: 'Nowhere' },
+};
+
 describe('happy path', () => {
   let res;
   beforeAll(async () => {
-    res = await upload(baseFields, [
-      { name: 'one.jpg', buffer: await makeImage('jpeg') },
-      { name: 'two.png', buffer: await makeImage('png') },
-    ]);
+    res = await upload(
+      { ...baseFields, trackerData: JSON.stringify(oldPageTracker) },
+      [
+        { name: 'one.jpg', buffer: await makeImage('jpeg') },
+        { name: 'two.png', buffer: await makeImage('png') },
+      ],
+      { 'X-Forwarded-For': '8.8.8.8' }
+    );
   });
 
   it('is accepted hidden, with originals and metadata saved', async () => {
@@ -48,6 +61,19 @@ describe('happy path', () => {
     const dir = path.join(MEDIA_ROOT, 'rocks', '102', res.body.uuid);
     expect(fs.readdirSync(path.join(dir, 'o'))).toHaveLength(2);
     expect(fs.existsSync(path.join(dir, 'metadata.txt'))).toBe(true);
+  });
+
+  it("[0.21.7] records the visitor's IP and location from the request, with what the page sent", async () => {
+    const [t] = await sql('SELECT ip_address, geo, user_agent, timezone FROM journey_tracking WHERE rps_key = $1', [
+      res.body.rpsKey,
+    ]);
+    expect(t).toMatchObject({ ip_address: '8.8.8.8', user_agent: 'Test Browser', timezone: 'America/New_York' });
+    expect(t.geo).toMatchObject({ country: 'US' });
+    expect(t.geo.city).not.toBe('Nowhere');
+    const meta = fs.readFileSync(path.join(MEDIA_ROOT, 'rocks', '102', res.body.uuid, 'metadata.txt'), 'utf8');
+    expect(meta).toContain('"ipAddress": "8.8.8.8"');
+    expect(meta).toContain('"userAgent": "Test Browser"');
+    expect(meta).not.toContain('203.0.113.9');
   });
 
   it('the background job converts everything and publishes the stop', async () => {
@@ -64,10 +90,14 @@ describe('happy path', () => {
     expect(pub.body.some((r) => r.uuid === res.body.uuid)).toBe(true);
   });
 
-  it('emails the admin', async () => {
+  it('emails the admin, with both photos attached', async () => {
     await waitFor(async () => (await listMail(JOURNEYS_INBOX)).some((m) => /Rock 102/.test(m.Subject)), {
       label: 'admin new-journey email',
     });
+    const hit = (await listMail(JOURNEYS_INBOX)).find((m) => /Rock 102/.test(m.Subject));
+    const mail = await getMail(hit.ID);
+    expect(mail.Attachments).toHaveLength(2);
+    expect(mail.HTML).not.toContain('more photo(s)');
   });
 
   it('[S3] never serves metadata.txt or the originals, but serves the webp copies', async () => {
@@ -262,6 +292,129 @@ describe('input validation', () => {
     const res = await upload(baseFields, [{ name: 'junk.jpg', buffer: Buffer.from('not an image') }]);
     expect(res.status).toBe(500);
     expect((await sql('SELECT count(*)::int AS n FROM journey'))[0].n).toBe(before[0].n);
+  });
+});
+
+describe('[0.21.1] uploads sent in pieces', () => {
+  const STAGING = path.join(MEDIA_ROOT, '.staging');
+  const piece = (stagingId, offset, content) =>
+    api()
+      .post('/api/upload-rock/stage-chunk')
+      .field('stagingId', stagingId)
+      .field('originalName', 'p.jpg')
+      .field('offset', String(offset))
+      .attach('chunk', Buffer.isBuffer(content) ? content : Buffer.from(content), 'blob');
+  const stage = async (stagingId, buffer) => {
+    expect((await piece(stagingId, 0, buffer)).body).toEqual({ success: true, received: buffer.length });
+  };
+  const staged = (stagingId, originalName, size) => ({ type: 'staged', stagingId, originalName, size });
+  const journeyCount = async () => (await sql('SELECT count(*)::int AS n FROM journey'))[0].n;
+
+  it('a re-sent piece is skipped, a gap gets a 409 with what is there, and a cut-off piece is rewritten', async () => {
+    const id = '1728144000000-pieces01';
+    expect((await piece(id, 0, 'abc')).body).toEqual({ success: true, received: 3 });
+    expect((await piece(id, 0, 'abc')).body).toEqual({ success: true, received: 3 });
+    const gap = await piece(id, 6, 'ghi');
+    expect(gap.status).toBe(409);
+    expect(gap.body.received).toBe(3);
+    expect((await piece(id, 3, 'def')).body.received).toBe(6);
+    fs.appendFileSync(path.join(STAGING, id), 'gh'); // a piece that was cut off part-way
+    expect((await piece(id, 6, 'ghij')).body.received).toBe(10);
+    expect(fs.readFileSync(path.join(STAGING, id), 'utf8')).toBe('abcdefghij');
+  });
+
+  it('two copies of one piece arriving together are written once', async () => {
+    const id = '1728144000000-pieces02';
+    const [a, b] = await Promise.all([piece(id, 0, 'abc'), piece(id, 0, 'abc')]);
+    expect([a.body.received, b.body.received]).toEqual([3, 3]);
+    expect(fs.readFileSync(path.join(STAGING, id), 'utf8')).toBe('abc');
+  });
+
+  it('refuses a piece that would take one file past 500 MB', async () => {
+    expect((await piece('1728144000000-pieces03', 500 * 1024 * 1024 - 1, 'xy')).status).toBe(413);
+  });
+
+  it('a submit of staged files, sent again (or twice at once), saves one journey', async () => {
+    const jpg = await makeImage('jpeg');
+    const png = await makeImage('png');
+    await stage('1728144000000-submit01', jpg);
+    await stage('1728144000000-submit02', png);
+    const fields = {
+      ...baseFields,
+      submissionId: '1728144000000-submitA',
+      fileManifest: JSON.stringify([
+        staged('1728144000000-submit01', 'one.jpg', jpg.length),
+        staged('1728144000000-submit02', 'two.png', png.length),
+      ]),
+    };
+    const before = await journeyCount();
+    const first = await upload(fields);
+    expect(first.status).toBe(200);
+    expect(fs.readdirSync(path.join(MEDIA_ROOT, 'rocks', '102', first.body.uuid, 'o'))).toHaveLength(2);
+    // The answer was lost on the way back, so the form sends it again.
+    const again = await upload(fields);
+    expect(again.status).toBe(200);
+    expect(again.body).toEqual(first.body);
+    expect(await journeyCount()).toBe(before + 1);
+
+    await stage('1728144000000-submit03', jpg);
+    const twin = {
+      ...baseFields,
+      submissionId: '1728144000000-submitB',
+      fileManifest: JSON.stringify([staged('1728144000000-submit03', 'three.jpg', jpg.length)]),
+    };
+    const [x, y] = await Promise.all([upload(twin), upload(twin)]);
+    expect([x.status, y.status]).toEqual([200, 200]);
+    expect(y.body).toEqual(x.body);
+    expect(await journeyCount()).toBe(before + 2);
+  });
+
+  it('a staged file that is missing or short asks the form to send its files again', async () => {
+    await stage('1728144000000-short01', Buffer.from('abc'));
+    for (const entry of [
+      staged('1728144000000-short01', 'short.jpg', 10),
+      staged('1728144000000-gone0001', 'gone.jpg', 3),
+    ]) {
+      const res = await upload({ ...baseFields, fileManifest: JSON.stringify([entry]) });
+      expect(res.status).toBe(400);
+      expect(res.body.code).toBe('RESEND_FILES');
+      expect(res.body.error).not.toMatch(/short|gone/); // shown to the visitor: no file names
+    }
+  });
+
+  it('refuses an upload over the size limit', async () => {
+    const jpg = await makeImage('jpeg');
+    await stage('1728144000000-limit01', jpg);
+    await stage('1728144000000-limit02', jpg);
+    const before = await journeyCount();
+    process.env.UPLOAD_MAX_BYTES = String(jpg.length * 2 - 1);
+    try {
+      const res = await upload({
+        ...baseFields,
+        fileManifest: JSON.stringify([
+          staged('1728144000000-limit01', 'a.jpg', jpg.length),
+          staged('1728144000000-limit02', 'b.jpg', jpg.length),
+        ]),
+      });
+      expect(res.status).toBe(413);
+    } finally {
+      delete process.env.UPLOAD_MAX_BYTES;
+    }
+    expect(await journeyCount()).toBe(before);
+  });
+});
+
+describe('[0.21.1] the new-journey email attaches photos up to a size budget', () => {
+  it('in upload order while they fit, skipping one that does not, and counts the rest', async () => {
+    const pickEmailAttachments = require('../../src/utils/rock-upload/pickEmailAttachments');
+    const dir = path.join(MEDIA_ROOT, 'attach-budget');
+    fs.mkdirSync(dir, { recursive: true });
+    for (const [name, size] of [['1_u.webp', 400], ['2_u.webp', 700], ['3_u.webp', 200], ['10_u.webp', 300]]) {
+      fs.writeFileSync(path.join(dir, name), Buffer.alloc(size));
+    }
+    const { attachments, notAttached } = await pickEmailAttachments(dir, 1000);
+    expect(attachments.map((a) => a.filename)).toEqual(['1_u.webp', '3_u.webp', '10_u.webp']);
+    expect(notAttached).toBe(1);
   });
 });
 

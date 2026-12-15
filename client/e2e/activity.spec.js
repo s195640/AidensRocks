@@ -244,3 +244,145 @@ test("API calls carry the visit id for matching server errors", async ({ page })
   await expect.poll(() => activity.batches.length, { timeout: 15_000 }).toBeGreaterThan(0);
   expect([...visitIds]).toEqual([activity.batches[0].visit.id]);
 });
+
+// ------------------------------------------------- [0.21.4] Site Health noise
+// Site Health #1: the player's hidden waveform loaded the first song on every
+// page, with nobody pressing play: a fetch() of the whole file to draw itself
+// (stopped in 0.21.6), and audio.load(). A client that couldn't open it
+// filled Site Health with "Broken audio".
+test("[0.21.4] the music player downloads nothing until play is pressed", async ({ page }) => {
+  const songRequests = [];
+  page.on("request", (req) => {
+    if (/\/media\/music\/\d+\/song\.mp3/.test(req.url())) songRequests.push({ url: req.url(), type: req.resourceType() });
+  });
+  const activity = collectActivity(page);
+  const audioErrors = () => ofType(activity.events(), "media_error").filter((e) => e.meta.kind === "audio");
+  await page.goto("/");
+  const play = page.locator(".play-button").first();
+  await expect(play).toBeVisible();
+  await page.waitForTimeout(4000); // past the media report delay
+  expect(songRequests).toEqual([]);
+
+  // The seeded song has no file, so playing it fails like a missing song.
+  // That is reported, and pressing play again tries the file again.
+  await play.click();
+  await expect.poll(() => songRequests.length, { timeout: 10_000 }).toBeGreaterThan(0);
+  await expect.poll(() => audioErrors().map((e) => e.targetId), { timeout: 15_000 }).toEqual(["/media/music/1/song.mp3"]);
+  const before = songRequests.length;
+  await play.click();
+  await expect.poll(() => songRequests.length, { timeout: 10_000 }).toBeGreaterThan(before);
+  // Only the <audio> element loads the song, never the hidden waveform.
+  expect(songRequests.filter((r) => r.type === "fetch" || r.type === "xhr")).toEqual([]);
+});
+
+// Site Health #2: a scraper that blocks images failed every map tile too,
+// and the tile report didn't check for that.
+test("[0.21.4] failing map tiles are reported, once per tile server", async ({ page }) => {
+  await page.route(/server\.arcgisonline\.com/, (route) => route.abort());
+  const activity = collectActivity(page);
+  await page.goto("/map");
+  await expect
+    .poll(() => ofType(activity.events(), "map_tile_error").map((e) => e.targetId), { timeout: 15_000 })
+    .toEqual(["server.arcgisonline.com"]);
+});
+
+test("[0.21.4] a client that blocks the site logo reports no map tiles either", async ({ page }) => {
+  await page.route("**/logo.webp", (route) => route.abort());
+  await page.route(/server\.arcgisonline\.com/, (route) => route.abort());
+  const activity = collectActivity(page);
+  await page.goto("/map");
+  await page.waitForTimeout(4500); // past the tile report delay
+  await page.locator("nav").first().getByText("Home", { exact: true }).first().click();
+  await expect
+    .poll(() => ofType(activity.events(), "page_view").map((e) => e.path), { timeout: 15_000 })
+    .toContain("/");
+  expect(ofType(activity.events(), "map_tile_error")).toEqual([]);
+});
+
+// Site Health #8, #25: Safari hides an extension's frames behind
+// webkit-masked-url://hidden/, or leaves no stack at all.
+test("[0.21.4] errors from browser extensions aren't reported; the site's own still are", async ({ page }) => {
+  const activity = collectActivity(page);
+  await page.goto("/");
+  await page.evaluate(() => {
+    const fail = (message, stack) => Object.assign(new Error(message), { stack });
+    const reject = (reason) =>
+      window.dispatchEvent(new PromiseRejectionEvent("unhandledrejection", { promise: Promise.resolve(), reason }));
+    // Safari extension, frames masked
+    const masked = fail("undefined is not an object (evaluating 'a.b')", "g@webkit-masked-url://hidden/:132:38491");
+    window.dispatchEvent(new ErrorEvent("error", { message: masked.message, error: masked }));
+    // Safari extension messaging, no stack at all
+    window.dispatchEvent(new ErrorEvent("error", { message: "No Listener: tabs:outgoing.message.ready" }));
+    reject(fail("Invalid call to runtime.sendMessage(). Tab not found.", ""));
+    // Chrome extension, only its own frames
+    reject(fail("extension boom", "Error: extension boom\n    at x (chrome-extension://abcdefgh/content.js:1:20)"));
+    // The site's own
+    setTimeout(() => {
+      throw new Error("our own boom");
+    });
+  });
+  await expect.poll(() => ofType(activity.events(), "client_error").length, { timeout: 15_000 }).toBeGreaterThan(0);
+  const reported = ofType(activity.events(), "client_error").map((e) => e.meta.message);
+  expect(reported).toHaveLength(1);
+  expect(reported[0]).toContain("our own boom");
+});
+
+// Site Health #10, #12-16, #26, #27: when a connection dropped, every request
+// on the page failed at once, and each became its own group.
+test("[0.21.4] a dropped connection is one report, and the page's own requests are tried again", async ({ page }) => {
+  const tries = {};
+  await page.route(/\/api\/(pages|site-settings|music)(\/|\?|$)/, (route) => {
+    const path = new URL(route.request().url()).pathname;
+    tries[path] = (tries[path] || 0) + 1;
+    return route.abort();
+  });
+  const activity = collectActivity(page);
+  const loadErrors = () => ofType(activity.events(), "load_error");
+  await page.goto("/");
+  await expect.poll(() => loadErrors().length, { timeout: 20_000 }).toBeGreaterThan(0);
+  await page.waitForTimeout(1000);
+  expect(loadErrors()).toHaveLength(1);
+  expect(loadErrors()[0].meta).toMatchObject({ connection_lost: true, status: 0 });
+  expect(loadErrors()[0].meta.count).toBeGreaterThan(1);
+  expect(loadErrors()[0].meta.message).toContain("GET /api/pages");
+  // The menu, site settings, page text and music list: once more each.
+  expect(tries["/api/pages"]).toBe(2);
+  expect(tries["/api/site-settings"]).toBe(2);
+  expect(tries["/api/pages/home/content"]).toBe(2);
+  expect(tries["/api/music"]).toBe(2);
+});
+
+test("[0.21.4] the menu still loads when its first request gets no answer", async ({ page }) => {
+  let tries = 0;
+  await page.route("**/api/pages", (route) => (++tries === 1 ? route.abort() : route.continue()));
+  const activity = collectActivity(page);
+  await page.goto("/");
+  const mapLink = page.locator("nav").first().getByText("Map", { exact: true }).first();
+  await expect(mapLink).toBeVisible({ timeout: 10_000 });
+  expect(tries).toBe(2);
+  await mapLink.click();
+  await expect
+    .poll(() => ofType(activity.events(), "page_view").map((e) => e.path), { timeout: 15_000 })
+    .toContain("/map");
+  expect(ofType(activity.events(), "load_error").filter((e) => e.targetId === "/api/pages" || e.meta.connection_lost)).toEqual([]);
+});
+
+// The old Tracker asked /api/ip and /api/location on every page load and sent
+// the answers back with the visit count. The server reads both from the
+// request now (server/tests/api/visit-ip-location.test.mjs).
+test("[0.21.7] the visit is counted, with its rock number, without asking for the visitor's IP or location", async ({ page }) => {
+  const asked = [];
+  page.on("request", (req) => {
+    if (/^\/api\/(ip|location)$/.test(new URL(req.url()).pathname)) asked.push(req.url());
+  });
+  const countSent = page.waitForRequest(
+    (req) => req.method() === "POST" && new URL(req.url()).pathname === "/api/rock-count"
+  );
+  await page.goto("/qr?r=101");
+  const body = (await countSent).postDataJSON();
+  expect(body).toMatchObject({ rock_qr_number: "101", userAgent: expect.any(String), timezone: expect.any(String) });
+  expect(body).not.toHaveProperty("ipAddress");
+  expect(body).not.toHaveProperty("geo");
+  await page.waitForLoadState("networkidle");
+  expect(asked).toEqual([]);
+});

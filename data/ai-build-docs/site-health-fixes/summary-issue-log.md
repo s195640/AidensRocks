@@ -1,0 +1,308 @@
+# Site Health Fixes — Summary / Issue Log
+
+The plan and the order are in `todo.md` (a review of the prod Site Health errors copied 2026-12-14, worked item by item).
+
+## 1. Missing rock photos: a placeholder instead of a broken image (0.21.0)
+
+- **Report:** "Broken image: `/media/catalog/:n/*`", 216 times / 151 visitors; every recent one was `/media/catalog/405/a.webp` on Track the Rocks. Rock 405 had public journey stops but no catalog row: uploads don't check the number against the catalog (`uploadRock.js`), and a catalog photo is optional anyway (`rocks.js` POST). Track the Rocks lists rocks by latest stop (`rockPosts.js`), so 405 sat on page 1.
+- **Data (by the user):** added rock 405 to the catalog with its photo. `a.webp` and `a_sm.webp` serve 200 on the live site (checked 2026-12-14). Its status was the default `available`; the user set it to `assigned` on prod (2026-12-15), since the rock is already traveling.
+- **Client:** new `components/rock-photo/RockPhoto.jsx` (+ `noPhoto.js`). It shows the catalog photo, and if that fails to load, an inline-SVG "no photo yet" stone (`compact`: the stone without words, for thumbnails). Same square shape and intrinsic size as the real files, so nothing around it moves. Used everywhere a catalog photo is shown:
+  - Track the Rocks banner and its popup (`RockImage`, `RockPopup`)
+  - All Rocks tiles and lightbox (the lightbox gets the placeholder for any rock whose tile found no photo)
+  - Follow Rocks thumbnails and `LightboxRock`
+  - Admin Rocks table, Journey table and the rock edit dialog. These used to hide a missing thumbnail, which is why 405 went unnoticed; now the stone stands out there.
+- **Server:** `buildRockImageTag` returns `''` when `media/catalog/<n>/a.webp` doesn't exist (the same as rock 0), and `buildRockImagesTag` leaves those rocks out, so rock emails don't carry a broken image.
+- **Decisions (not asked, noted here):**
+  - The failed load is still reported to Site Health: the capture listener in `utils/activity.js` sees it before the placeholder swaps in, so a rock that still needs a photo keeps showing up there. If a rock is meant to have no photo, mark the group Known.
+  - Placeholder wording "No photo yet"; the stone and colors live in `noPhoto.js` (text `#6f675b` on `#ece8e1`, about 4.5:1).
+  - This series got its own feature folder (VERSION `0.20.19` → `0.21.0`); later items bump Z.
+- **Deploy:** client + server code only; no SQL.
+- **Test:** new `server/tests/api/rock-photo-email.test.mjs` (3). Full API suite passes (511). Client lint + build clean. Not run: browser suite, browser check (UI verification workflow).
+- **VERSION:** `0.20.19` → `0.21.0`.
+
+## 2. Phone uploads: small pieces that retry, and no hard 10-photo limit (0.21.1)
+
+- **Report:** Site Health #21, #22, #30, #31. The upload submit failed with 524 (Cloudflare's 100 s limit) or status 0 (the connection dropped, e.g. iOS putting Safari in the background), because every photo up to 80 MB went in one request.
+- **Asked and approved (2026-12-14):**
+  - Keep 10 files as a soft limit and make the real limit the total size, 500 MB ("i want to keep as much as we can").
+  - Attach at most about 15 MB of photos to the New Rock Journey email.
+  - Raise the piece rate limit to 1,000 per 15 min.
+- **Client (`UploadRockForm.jsx`):**
+  - Every file goes through `stage-chunk` in 5 MB pieces (`PIECE_BYTES`). The submit carries only the form fields and a manifest with each file's staging id and size.
+  - Each piece, and the submit, is tried up to 5 times, waiting 1, 3, 8 and 15 s. Pieces also retry after a 5xx; the submit retries only after a connection failure. A request that hasn't moved for 60 s is aborted and retried (`postWatched`).
+  - The page remembers how much of each file the server has (`stagedRef`), so pressing Submit again after a failure carries on. A 409 resyncs to what the server has.
+  - One `submissionId` per submit, kept until it succeeds.
+  - No count limit. The counter reads "N files · X MB of 500 MB". Past 10 files a note says "More than 10 is fine. They'll all be uploaded; it may just take a little longer." Files that would go over 500 MB, and empty files, aren't added and are listed by name.
+  - Errors: a connection failure shows "Connection Lost" (details kept; Submit again continues). A 4xx shows the server's message. Anything else shows the old message.
+- **Client (`utils/activity.js`):** new `isConnectionFailure(status)`. A request marked `willRetry` (every try but the last) isn't reported as a load error on a connection failure, so Site Health only sees uploads that really failed. The form's file messages go to Site Health without file names.
+- **Server (`routes/uploadRock.js`):**
+  - `stage-chunk` takes an `offset`. It skips a piece it already has, rewrites one that was cut off, and answers a gap with 409 `{ received }`. Pieces of one file run one at a time (`utils/keyedLock.js`). A piece with no offset (a page loaded before 0.21.1) is appended, as before.
+  - One file and the whole upload are each capped at 500 MB (`maxUploadBytes`); before, it was 2 GB per file with no total. `UPLOAD_MAX_BYTES` exists only for the tests.
+  - The submit checks each staged file's size. Missing or short → 400 with `code: 'RESEND_FILES'` and no file name in the message; the form then sends its files again, once.
+  - `submissionId`: after the commit, the response is saved as `media/.staging/<id>.done.json`, and a repeat gets it back. The lock makes a repeat that arrives during the save wait for it. Markers are swept with the staged files after 24 h. A page with no id saves as before.
+- **Server (email):** `processImagesInBackground` attaches photos in upload order up to 15 MB (`utils/rock-upload/pickEmailAttachments.js`) and adds "N more photo(s) aren't attached ... Admin → Journey". Gmail refuses an email over 25 MB, attachments grow about a third when encoded, and prod's largest 6-photo journey was already 19 MB.
+- **Server (limits):** `publicChunkLimiter` 300 → 1,000 per 15 min. With 5 MB pieces that's at most about 5 GB per visitor per 15 min, down from about 24 GB with 80 MB chunks.
+- **Decisions (not asked, noted here):**
+  - 5 MB pieces, not 8 MB: a 5 MB piece finishes inside 100 s on about 0.4 Mbps, which helps on park connections.
+  - The submit is made safe to send twice (marker + lock), so "press Submit again" can never create a duplicate journey.
+  - 4xx server messages are shown to the visitor; none of them contain a file name.
+- **Deploy:** client + server code only; no SQL. Deploy them together (server first if separately). A page loaded before the deploy still uploads: inline files and pieces without an offset still work.
+- **Test:** API suite 518 passing. That's 7 new tests, plus the new-journey email test now checks its 2 attachments:
+  - pieces: re-send, gap, cut-off, two at once, 500 MB cap
+  - submit: sent twice, twice at once, missing or short file, over the limit
+  - email: attachment budget
+- **Browser test** (`client/e2e/upload.spec.js`: 12 photos, the note, 12 pieces, Thank You): written here, first run and passed with the full regression on 2026-12-14 (see item 4). No manual browser check by Claude (UI verification workflow). Client lint + build clean.
+- **Checked on prod (2026-12-15, by the user):** the 2026-11-13 16:52 524 for QR 624 saved anyway; rock 624's 11/13 stop is in Admin → Journey. Cloudflare gave up after 100 s while the server finished saving, so the visitor saw "Submit Failed" for an upload that worked. That's the case the short 0.21.1 submit prevents.
+- **VERSION:** `0.21.0` → `0.21.1`.
+
+## 3. Server hardening: database errors, crashes and a health check (0.21.2)
+
+- **Report:** Site Health #17–20 (503s, 2026-12-02), #23–24 (500s, 2026-11-23), #28 (an `/api/ar-details` 500 the server never recorded). The app never sends a 503.
+- **Checked with the user (2026-12-14):**
+  - Restart count 0 on both prod servers since 2026-10-26, so Node hadn't crashed.
+  - Cloudflare Security Events: nothing for `/api/pages` in 30 days. #17–20 were one visitor in the Threads in-app browser and #23–24 a suspected bot. Mark both Known; nothing to fix.
+  - Media is on GlusterFS, in sync on both nodes. That answers the open question about failover losing photos.
+- **Asked and approved (2026-12-14):** the server-side part now (database errors and timeouts, crash recording, holding errors until the database is back, a health check). The keepalived health check is later and optional.
+- **Server (`db/pool.js`):**
+  - `connectionTimeoutMillis` 10 s. Before there was no limit, so an unreachable database waited minutes, past Cloudflare's 100 s.
+  - `pool.on('error')`: a connection dropped while idle was an unhandled `'error'` event, which stops Node. Now it's logged and recorded as kind `database` ("Database connection lost"), at most once a minute, because a Postgres restart drops every idle connection at once.
+  - A connection a route has checked out (`pool.connect()`) has an error listener while it's out (`acquire`/`release`). The route's query still fails and its catch handles it, but the event no longer stops the server.
+- **Server (`utils/errors/recordServerError.js`):**
+  - The row is built first, then written. If the database can't be reached, the error is held in memory and retried every 30 s, oldest first, with its original time. `created_at` is now written explicitly, and `ON CONFLICT (id) DO NOTHING` makes a retry safe.
+  - While errors are waiting, new ones join the line. At most 200 are held, for up to a day.
+  - A row the database refuses outright (SQLSTATE class 22, 23 or 42) is dropped, not retried.
+  - `noteError` returns false when it couldn't update the group; that also means "try again".
+- **Server (`utils/errors/crashHandler.js`, `app.js`):**
+  - `process.on('uncaughtException')` records the crash (kind `crash`, "Server crashed: …"), waiting up to 3 s, then exits 1. Docker (`restart: always`) restarts the server, as it did before, but now the crash is on record.
+  - If the database is down, the crash and any held errors are saved to `aidensrocks-unrecorded-errors.jsonl` in the container's temp folder (that node's own disk, not Gluster). The next start loads them and records them.
+- **Server (`routes/health.js`):**
+  - `GET /api/health` (public) runs `SELECT 1` and a stat of `media/rocks`, in parallel, 3 s each.
+  - It answers 200 `{ status: 'ok', database: 'ok', media: 'ok', version }`, or 503 with `down` for what failed, with `Cache-Control: no-store`.
+  - The reason is logged and recorded (the 503 is a server error), never shown.
+  - Only one media check runs at a time. A hung Gluster mount would otherwise tie up Node's file threads.
+- **Site Health labels (a naming call, noted here):**
+  - New types: `server_crash` "Server crash" and `server_database` "Database".
+  - `server_process` (an unhandled rejection: logged, and the server keeps running) was labelled "Server crash"; it's now "Unhandled error", matching its title. Changed in `errorCategory.js` and `SiteHealth.jsx`.
+  - `createdb.sql`: the `server_error.kind` comment lists the two new kinds. No schema change: `kind` is `varchar(20)` with no check.
+- **Decisions (not asked, noted here):**
+  - No statement or query timeout, because some admin jobs run long queries on purpose.
+  - Held errors live in memory; the disk is only written at a crash.
+- **Deploy:** server code, plus the client for the Site Health labels; no SQL. Then add an uptime monitor on `https://aidensrocks.com/api/health`.
+- **Test:** API suite 529 passing.
+  - 10 new tests in `server-resilience.test.mjs`:
+    - held errors recorded later, at their original time; a refused row dropped
+    - idle and checked-out connection drops
+    - a crash recorded; a crash saved and recorded after the restart; held errors saved with a crash
+    - `/api/health`: 200; 503 with the database down; 503 with a hung media folder, one check at a time
+  - `/api/health` added to the auth matrix, and the new categories to `error-tracking.test.mjs`.
+  - Also checked with a real process against the test database: an uncaught exception is recorded and exits 1. With the database unreachable, it's saved and recorded at the next start, with its original time.
+  - The dev server restarted cleanly with the change, and its `/api/health` answers 200. Client lint and build clean.
+- **VERSION:** `0.21.1` → `0.21.2`.
+
+## 4. Music player crash: styles written as text, and crash titles that name the part (0.21.3)
+
+- **Report:** Site Health #9, "Page crashed: An error occurred. See https://git.io/JUIaE#17": 4 times, 4 visitors, all Windows Chrome 145 on `/`, about every two weeks at 17:30. Most likely an automated browser (Chrome 145 is far behind real visitors), but a browser extension or an injected content policy can do the same to a real visitor.
+- **Cause:** styled-components, used only by `react-modern-audio-player`, writes its rules through its `<style>` tag's stylesheet object in a production build. When the tag has none, it throws error 17 ("CSSStyleSheet could not be found on HTMLStyleElement"). The player's boundary (`where="music"`, `variant="hidden"`) hid the player; the rest of the page was fine.
+- **Approved (2026-12-14):** "yes start #4", the plan in `todo.md`. The same "yes" also covered running the browser suite.
+- **Client:**
+  - `ARAudioPlayer.jsx`: `<StyleSheetManager disableCSSOMInjection>` around `<AudioPlayer>`. Rules go in as text, the way styled-components already works in development, so no stylesheet object is needed. The player's global styles and keyframes go through the same manager.
+  - `styled-components` `^5.3.11` is now a direct dependency; the player asks for `^5.3.5`. npm keeps one copy, 5.3.11, so the manager reaches the player's own components. The lockfile changed by one line; no package was added, removed or changed.
+  - Don't upgrade styled-components to 6 on its own: the player would get a separate 5.x copy and this fix would silently stop working.
+- **Server (`utils/errors/fingerprint.js`, `errorCategory.js`):**
+  - A `render_crash` title starts with the boundary's `where`: "Page crashed", "Map crashed", "Music player crashed", or "Part of the page (x) crashed" for one not listed.
+  - Categories: Page crash, Map crash, Player crash, Part crash.
+  - Site Health's type label for these is now "Crash" (was "Page crash"), so it never contradicts the category (`SiteHealth.jsx`).
+- **Decisions (not asked, noted here):**
+  - A crash in one part (the map, the player) gets its own fingerprint (`where` is added to it). A page crash keeps exactly the fingerprint it had.
+  - Prod has only one crash group (#9), so nothing else regroups. #9 keeps its old title; if the player crashes again, it shows up as a new "Music player crashed" group.
+- **Deploy:** client + server; no SQL. After the deploy, mark #9 Fixed in 0.21.3.
+- **Test:**
+  - Browser: a new `[0.21.3]` test in `public-smoke.spec.js` hides the stylesheet behind every `<style>` tag, as an extension or a blocked policy would. Before the fix it failed exactly like prod: the "...JUIaE#17" error in the console and no player. After the fix the player shows, its styles are in the page, and there are no errors.
+  - API: crash titles for each part; a page crash's fingerprint pinned to the old formula; a player crash sent through `/api/activity` landing in its own group with category Player crash.
+  - Full regression (`run-regression.sh`): client lint PASS, API 531 passed, browser 83 passed. That includes item 2's upload test, run for the first time.
+- **VERSION:** `0.21.2` → `0.21.3`.
+
+## 5. Noise in Site Health: the song download, map tiles, extensions and dropped connections (0.21.4)
+
+- **Report:** Site Health #1 (80 "Broken audio" for song 2), #2 (6 map tile reports), #8 and #25 (Safari extension errors), and #10, #12–16, #26, #27 (connection drops, one group per endpoint).
+- **Approved (2026-12-15):** "yes start #5", the plan in `todo.md`. The Legacy Tracker part was marked "needs approval" and the suspected-bots part "consider", so both are asked separately and not done here.
+- **Found: the song was downloaded on every page view.**
+  - 0.20.8 set `preload="none"` on the player's `<audio>`, but `react-modern-audio-player` always mounts a hidden waveform, even with `progress: "bar"` (`Progress` renders `WaveformProgress` either way).
+  - Its wavesurfer instance calls `audio.load()` on mount and on every track change. Chrome and Safari treat an explicit `load()` as overriding `preload="none"`.
+  - So every page view fetched song 2 (first in the playlist). The 0.20.16 notes already show a scraper failing `song.mp3` at page load, after 0.20.8.
+  - Song 2 in the dev media copy is a valid MP3 (64 kbps, 8.85 MB) whose first 2.6 MB is a tag, most likely embedded cover art. So the Chrome/146 client most likely couldn't read past it ("DEMUXER_ERROR_COULD_NOT_OPEN"); real Chrome plays it.
+- **Client (player):**
+  - `ARAudioPlayer.jsx`: the layout effect that sets `preload="none"` also makes `load()` do nothing on that element (restored on unmount). The song is fetched when play is pressed.
+  - `PlayGuard.jsx`: if the song failed to load, pressing play calls the real `HTMLMediaElement.prototype.load` first. Before, `play()` on a failed element never fetched again, so the player stayed dead until a page reload.
+  - `/api/music` is fetched through `getWithRetry` (below).
+- **Client (`utils/activity.js`):**
+  - **Audio:** a capture `play` listener remembers each `<audio>` asked to play. An `<audio>` failure before that isn't reported. `<video>` and images are unchanged.
+  - **Map tiles:** the delayed `map_tile_error` report checks `mediaBlocked`, as broken photos have since 0.20.16.
+  - **Extensions:**
+    - `EXTENSION_RE` also matches `webkit-masked-url:`.
+    - `isForeignStack` reads frames of any scheme, so a stack with only extension frames (`chrome-extension://`, `moz-extension://`, `webkit-masked-url://hidden/`) isn't reported. Our own code is an http(s) frame under `/assets/`, `/src/`, `/node_modules/` or `/@…/`.
+    - New `EXTENSION_MESSAGE_RE`: `runtime.sendMessage`, `No Listener: tabs:`, `Extension context invalidated`, `Receiving end does not exist`.
+  - **Connection drops:**
+    - A request with no answer (status 0) is held for 3 s (`DROP_REPORT_DELAY_MS`). One on its own is reported as before, per endpoint.
+    - Two or more become one `load_error` with `meta.connection_lost`, `count`, and the requests as `message`. It's sent for the page it happened on.
+    - Any more on that page view are the same drop and aren't sent. Held reports go out at once if the page is hidden or left.
+- **Client (`utils/getWithRetry.js`, new):**
+  - A GET that fails with a connection failure (`isConnectionFailure`: no answer, 408, 502–504, 520–527) is tried once more after 2 s. Its first try is `willRetry`, so only a second failure is reported.
+  - Used for `/api/pages` (`App.jsx`), `/api/site-settings` (`SiteSettingsContext.jsx`), `/api/pages/:slug/content` (`usePageContent.js`) and `/api/music`.
+- **Server:**
+  - `fingerprint.js`: a `load_error` with `connection_lost` is one group, "Connection lost: several requests failed at once", whichever requests they were.
+  - `errorCategory.js`: that title is "Connection drop".
+  - The occurrence shows the requests as its message.
+  - No new event type, no schema change.
+- **Decisions (not asked, noted here):**
+  - The hold is 3 s and the retry waits 2 s, so a page's retried requests that fail again usually land in the same report.
+  - Not retried:
+    - The Tracker's `/api/ip` and `/api/location`, pending the Tracker question.
+    - `POST /api/rock-count`, which would count twice.
+    - Anything that answered with a 4xx or 500.
+  - Two Chrome extension messages not seen in prod are matched too. The site never calls extension APIs, so they can't hide our own bugs.
+  - Visible change: in desktop Chrome and Safari the song's length now shows only once play is pressed, as 0.20.8 intended. iPhones already behaved this way.
+  - The old per-endpoint connection-drop groups stay; mark them Known. Multi-request drops from 0.21.4 pages go to the new group.
+- **Not done, asked:**
+  - The Legacy Tracker (server-side IP and location instead of two requests on every page load). Done in 0.21.7, see 5d.
+  - The suspected-bot flag. The user's call (2026-12-15): wait, and decide 2–3 weeks after the 0.21.7 deploy.
+  - Optional: strip song 2's embedded picture. Done in 0.21.5, see 5b.
+- **Deploy:** client + server; no SQL.
+  - Deploy them together, or the server first. An older server would group the new "connection lost" event under a blank path.
+  - After the deploy, mark #1, #2, #8 and #25 Fixed in 0.21.4, and the connection-drop groups Known.
+- **Test:**
+  - API suite 533 passing. 2 new tests in `error-tracking.test.mjs`:
+    - a connection-lost event is one group whichever requests failed, while a single dropped request keeps its own;
+    - one sent through `/api/activity` gets that title, the Connection drop category, and the requests as its occurrence message.
+  - The category mapping covers the new title.
+  - Client lint and build clean.
+  - The new regular expressions were checked against prod, dev, e2e and extension stacks.
+  - Browser: 6 new `[0.21.4]` tests in `client/e2e/activity.spec.js`:
+    - no song request until play;
+    - a failed song reported after play, and loaded again on the next press;
+    - tile failures reported, and not from a logo-blocking client;
+    - extension errors not reported while our own is;
+    - a dropped connection is one report, with the page's GETs tried twice;
+    - the menu loads when its first request is dropped.
+  - Run 2026-12-15, at the user's request: 5 passed. The player test failed, which led to 0.21.6 (see 5c).
+- **VERSION:** `0.21.3` → `0.21.4`.
+
+## 5b. Song files: cover pictures out of `song.mp3`, deleted songs' folders removed (0.21.5)
+
+- **Asked:** the optional step in item 5. The user asked whether the 2.6 MB picture was the player's small thumbnail. It isn't: the player shows `sm.webp` (50×50, about 1 KB), made from the image uploaded with the song. The user then asked what visitors would notice. Nothing on the site or the lock screen changes, and songs start sooner. The thumbnail stays.
+- **Approved (2026-12-15):** "yes start, and delete folders 1 and 3".
+- **Found:**
+  - There are 3 songs, in dev and prod: Our Greatest Baby (folder 2), Love You So Madly (4) and Losing (5). The folder number is `m_key`, which is why Site Health calls the first song in the player "song 2".
+  - Each `song.mp3` was a byte copy of the upload, cover picture included: a 2.59 MB JPEG (3486×5229) in 2, 0.18 MB in 4 and a 2.07 MB PNG in 5. The ID3v2 tag sits at the start of the file, so a browser downloads it before the first note.
+  - Nothing reads the picture. The site never parses ID3 tags and sets no Media Session artwork, so lock screens show the page title, as before.
+  - Folders 1 and 3 had no song row. They were songs deleted before 0.10.4, when `DELETE /api/music/:m_key` removed files from `server/src/media` instead of `media`. Folder 3 was "Want To Be"; folder 1's file has no tag. Nothing linked to them, but anyone with the address could still open them.
+- **Server:**
+  - `utils/music/songFile.js` (new):
+    - `stripId3Pictures` takes the APIC frames out of an ID3v2.3/2.4 tag and copies every other frame, and the audio, byte for byte.
+    - A tag it doesn't fully understand is left as it is: ID3v2.2, unsynchronisation, an extended header, a footer, frames that don't add up, or junk in the padding.
+    - `writeSongFile` writes through a hidden temp file renamed over `song.mp3`. A download in progress isn't cut off, and `express.static` never serves the temp file.
+  - `routes/music.js`: POST and PUT save `song.mp3` with `writeSongFile` instead of `fs.copy`. The original in `o/` is unchanged.
+  - `scripts/cleanSongFiles.js` (new, `npm run clean-song-files`, add `-- --apply` to change anything):
+    - It previews by default and goes by the music table.
+    - It strips the pictures from each song's `song.mp3`.
+    - It deletes number-named folders that have no row. A folder where anything changed in the last hour is kept: that could be an upload in progress, or a row not yet copied from the other node.
+    - It reports each leftover folder's title from its tag. Safe to re-run.
+- **Decisions (not asked, noted here):**
+  - The rewritten tag has no padding (it had 4 KB of zeros). A tag left with only pictures is removed.
+  - Nothing in `o/` is touched, so the original uploads keep their pictures.
+  - `ffmpeg -c copy` could also strip the picture, but it remuxes the file. The Node version keeps every audio byte the same, which is easy to check, and needs no new dependency.
+- **Dev run (2026-12-15):**
+  - `song.mp3` went 8.85 → 6.25, 4.63 → 4.45 and 6.90 → 4.82 MB.
+  - For each song, the audio after the tag has the same SHA-256 as the original upload's, and the length is unchanged (282.07, 202.34 and 226.70 s). `ffmpeg` decodes it with no errors, and the title, artist, comment and lyrics are kept.
+  - Folders 1 and 3 (29 MB) were deleted. A second run finds nothing to do.
+- **Deploy:** server only; no SQL, no client change.
+  - Then, on ONE node, preview with `docker exec server npm run clean-song-files`. It should list the 3 songs and leftover folders 1 and 3. Then run `docker exec server npm run clean-song-files -- --apply`. The media folder is shared, so the other node needs nothing.
+  - Purge `/media/music/2/song.mp3`, `/4/song.mp3` and `/5/song.mp3` in Cloudflare. Until then some visitors may get the old copy, which is harmless (same audio).
+- **Test:** API suite 545 passing, 12 of them new in `song-files.test.mjs`:
+  - stripping: v2.3, v2.4 with two pictures, a tag with only pictures, and 9 kinds of file left alone;
+  - titles in 3 text encodings;
+  - POST and PUT save `song.mp3` without the picture while `o/` keeps it;
+  - the script: preview, apply, re-run, a folder changed in the last hour, and entries that aren't song folders.
+- **VERSION:** `0.21.4` → `0.21.5`.
+
+## 5c. The hidden waveform still downloaded the song on every page (0.21.6)
+
+- **Found by the browser tests**, which the user asked to run (2026-12-15). `[0.21.4] the music player downloads nothing until play is pressed` failed: the song was requested before play was pressed.
+  - The request didn't come from the `<audio>` element. It had `Sec-Fetch-Dest: empty` and no `Range` header, and wavesurfer's `referrer: 'client'` option showed up as `Referer: …/client`.
+  - The library calls `waveformInst.load(audioEl)` without peaks. wavesurfer's `loadMediaElement` then downloads the whole file with `fetch()` and decodes it with Web Audio to draw the waveform (`wavesurfer.js/src/wavesurfer.js`, lines 1561–1570). The library bundles its own copy of wavesurfer 6, so patching the installed `wavesurfer.js` package wouldn't reach it.
+  - So every full page load downloaded the first song in full (8.85 MB today, 6.25 MB after 0.21.5's cleanup) and decoded it in memory. All that for a waveform that is 0 px high and invisible with progress "bar". 0.21.4 had only stopped the `<audio>` element's part.
+- **Approval:** covered by "yes start #5". It's the same behavior as 0.21.4 (nothing downloads until play is pressed); that version only did half of it.
+- **Client:**
+  - `PlayGuard.jsx`: a layout effect makes the waveform instance's `load()` do nothing. The instance is `elementRefs.waveformInst`, from the `audioPlayerState` that custom components receive. This stops both the `fetch()` and wavesurfer's `audio.load()`.
+  - Why a layout effect: the library calls `load()` from a normal effect in the same commit. Custom components render after the controls, so a normal effect in PlayGuard would run too late. Layout effects run before every normal effect.
+  - `ARAudioPlayer.jsx` keeps `preload="none"`. Its element-level `load()` no-op from 0.21.4 is removed, since nothing else calls `load()`. PlayGuard's reload after a failed song calls `this.load()` again.
+  - Checked in the library:
+    - nothing listens to wavesurfer events;
+    - the waveform is only seeked when it is the active progress;
+    - "previous track" reads `audioEl.currentTime` first, and wavesurfer's `getCurrentTime()` is 0 when nothing is loaded.
+- **Test:** the `[0.21.4]` player test also checks that the song is never requested with `fetch` or XHR, even after play. Full regression on 0.21.6: lint passes, API 545 passing, browser 89 passing (all 6 `[0.21.4]` tests).
+- **Deploy:** client only. After the deploy, mark #1 Fixed in 0.21.6.
+- **VERSION:** `0.21.5` → `0.21.6`.
+
+## 5d. The old visitor tracker: IP and location read on the server (0.21.7)
+
+- **Asked:** the Legacy Tracker part of item 5, held back from "yes start #5". Explained to the user on 2026-12-15:
+  - two requests on every page load, whose answers only the visit counter and uploads use;
+  - the server can read both itself;
+  - 3 of the 31 groups (#16, #23, #27) were these requests.
+- **Approved (2026-12-15):** "yes start", to move the lookup to the server as 0.21.7. The same answer left the suspected-bot flag until 2–3 weeks after the deploy.
+- **Before:**
+  - `Tracker.jsx` (mounted once per page load in `main.jsx`) asked `/api/ip` and `/api/location`, then kept the answers in `ARContext` with the browser details.
+  - `Counter.jsx` (home page, once per browser session) sent them to `/api/rock-count`. That feeds `counter` and `counter_tracking`, which are the Admin dashboard's Statistics and Visitors by Day.
+  - The upload form sent them as `trackerData`, saved in `journey_tracking` and `metadata.txt`.
+  - Whatever the page sent was stored.
+- **Server:**
+  - `utils/activity/requestInfo.js`: new `ipAndGeo(req)`, which returns `{ ipAddress, geo }` from `clientIp` and `geoFor`, the same lookups Activity uses. nginx takes the address from `CF-Connecting-IP` (`real_ip`) and Express trusts one proxy, so it's the visitor's address.
+  - `routes/rockCount.js`: stores `ipAndGeo(req)`, not the body's `ipAddress` and `geo`.
+  - `utils/rock-upload/handleTracking.js` and `routes/uploadRock.js`: the request's IP and location replace any the page sent, in `journey_tracking` and `metadata.txt`. An upload with no tracker data now gets them too; before, its row was blank.
+  - `routes/misc.js`: `/api/ip` and `/api/location` are unchanged. They're kept for pages loaded before the deploy, with a comment to remove them in a later release (`todo.md`).
+- **Client:** `Tracker.jsx` sets the browser details straight away, with no requests and no `ipAddress` or `geo`. `Counter.jsx` and the upload form are unchanged.
+- **Decisions (not asked, noted here):**
+  - The stored IP is Express's `req.ip` (the address nginx took from Cloudflare). Before, it was the first `X-Forwarded-For` entry, which a visitor's browser or proxy can set. For ordinary visits they're the same address.
+  - The visit is counted as soon as the home page loads, not after the two lookups. A QR visit still carries its rock number: Counter reads it in the same effect that creates the session id, and the count waits for the session id. The new browser test covers it.
+  - An upload's location is now where the visitor pressed Submit, not where they opened the page.
+  - #16, #23 and #27 can be marked Fixed in 0.21.7, not Known. No page asks these routes from 0.21.7 on, and an occurrence from an older version doesn't reopen a Fixed group (`errorGroups.js`).
+- **Deploy:** server and client; no SQL.
+  - Deploy the server first, or both together. A 0.21.7 page talking to an older server would save visits and uploads with no IP or location.
+  - Pages from before the deploy keep working: they still ask the old routes, and the server ignores the IP and location they send.
+  - After the deploy, mark #16, #23 and #27 Fixed in 0.21.7.
+- **Test:**
+  - API suite: 549 passing.
+    - New `visit-ip-location.test.mjs` (3): the counter stores the request's IP and location, it ignores ones sent by an old page, and a private address is stored with no location.
+    - `upload-pipeline.test.mjs`: the happy-path upload sends an old page's tracker data from `8.8.8.8`. `journey_tracking` and `metadata.txt` get the request's IP and location and keep the page's other details.
+  - Browser:
+    - The `[0.21.4]` connection-drop test no longer blocks or counts `/api/ip` and `/api/location`.
+    - New `[0.21.7]` test: a QR visit is counted with its rock number, the count carries no IP or location, and neither old route is asked.
+    - Run 2026-12-15 at the user's request, with the full regression: client lint PASS, API 549 passing, browser 90 passed (both tests above included).
+  - Client lint passes. The dev server restarted cleanly with the change.
+- **VERSION:** `0.21.6` → `0.21.7`.
+
+## Before deploy: one full regression, with an end-to-end journey test (0.21.8)
+
+- **Asked (2026-12-15):** "1 full set of regression tests, server/client/browser", making sure "users can successfully add journeys".
+- **Gap found:**
+  - The API suite already follows an upload from submit to published and emailed (`upload-pipeline.test.mjs`, happy path).
+  - In the browser, the 12-photo test stopped at "Thank You!" and used rock 0, which is never published.
+  - No browser test followed a journey from the real form to the public site.
+- **New browser test** (`client/e2e/upload.spec.js`, `[0.21.8]`): a visitor fills in the form for rock 101 (name, email, location, date 2025-10-01, comment, a JPEG and a PNG) and submits. The test checks that:
+  - the submit returns 200 and "Thank You!" shows;
+  - the stop is public once processed (`/api/rock-posts/101`);
+  - on Track the Rocks, rock 101 shows "Trips: 3" and "06/01/25 - 10/01/25", and the new stop is "Journey: 3" with its date, location, comment and both photos loaded;
+  - the family's "New Rock Journey: Rock 101" email reaches the template's Send To with both photos attached (found by a unique word in the comment);
+  - there are no script errors.
+  - Then it deletes the stop through the admin API (Admin → Journey's delete), so later tests see rock 101's seeded two trips. Checked in the test database after a run.
+- **Decisions (not asked, noted here):**
+  - Rock 101, a catalog rock with two trips, because that's what a real visitor's upload looks like. The stop is deleted at the end rather than using a rock number no other test looks at.
+  - Noted in the regression `RUNBOOK.md` (Test data). Its log's deferred "spoofable `/api/ip` header" is marked settled by 5d.
+- **Run (2026-12-15):** `run-regression.sh`: client lint PASS, server API 549 passing (18 files), browser 91 passed (5.5 min), the new test included. The test stack was removed; the dev containers weren't touched.
+- **Deploy:** nothing new (test only).
+- **VERSION:** `0.21.7` → `0.21.8`.
+- **Deploy checklist** (asked 2026-12-15, before deploying every phase at once). It's in `todo.md` (Before deploy). Decisions noted here:
+  - Site Health's "Fixed" records the version the server is running (`siteHealthAdmin.js`, `getAppVersion`), and prod jumps from 0.20.19 to 0.21.8. So groups are marked after the deploy and record 0.21.8; the per-item "Fixed in" versions don't need entering.
+  - #3, #21, #22, #29, #30 and #31 are marked Fixed, not Known, so a recurrence alerts the family. That covers a missing catalog photo, an upload that still fails after every retry, and a broken journey photo. #21 is a connection drop, but one that means a visitor's journey wasn't saved.
+  - The new code files are untracked in git, so a deploy that only picks up changed files would leave them out.

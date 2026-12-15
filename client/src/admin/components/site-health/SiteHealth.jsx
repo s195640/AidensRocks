@@ -20,7 +20,7 @@ const RANGES = [
 
 const TYPE_LABELS = {
   client_error: "JavaScript error",
-  render_crash: "Page crash",
+  render_crash: "Crash", // the category says which part (Page / Player / Map crash)
   error_shown: "Message shown",
   media_error: "Broken media",
   map_tile_error: "Map tiles",
@@ -28,7 +28,9 @@ const TYPE_LABELS = {
   server_request: "Server error",
   server_background: "Background job",
   server_email: "Email failed",
-  server_process: "Server crash",
+  server_process: "Unhandled error",
+  server_crash: "Server crash",
+  server_database: "Database",
 };
 
 const STATUS_LABELS = { new: "New", known: "Known", fixed: "Fixed" };

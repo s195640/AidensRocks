@@ -7,6 +7,7 @@ import { FaEye, FaPaintBrush, FaTrash } from "react-icons/fa";
 import Table from "../../components/simple-components/table/Table";
 import ToggleSwitch from "../../components/simple-components/toggle-switch/ToggleSwitch";
 import LightboxRock from "../../components/lightbox-rock/LightboxRock";
+import RockPhoto from "../../components/rock-photo/RockPhoto";
 import RockJourneyDialog from "../../components/rock-map/rock-journey-dialog/RockJourneyDialog";
 import { useAuth } from "../../admin/context/AuthContext";
 import styles from "./FollowRocks.module.css";
@@ -138,9 +139,9 @@ const FollowRocks = () => {
     switch (key) {
       case "image":
         return (
-          <img
-            src={`/media/catalog/${row.rock_number}/a_sm.webp`}
-            alt={`Rock ${row.rock_number}`}
+          <RockPhoto
+            rockNumber={row.rock_number}
+            thumb
             className={styles.thumb}
             onClick={() => setLightboxRock(row)}
           />
@@ -233,11 +234,7 @@ const FollowRocks = () => {
               const isFollowed = followedNumbers.has(r.rock_number);
               return (
                 <li key={r.rock_number} className={styles.resultRow}>
-                  <img
-                    src={`/media/catalog/${r.rock_number}/a_sm.webp`}
-                    alt=""
-                    className={styles.thumb}
-                  />
+                  <RockPhoto rockNumber={r.rock_number} thumb alt="" className={styles.thumb} />
                   <span className={styles.resultText}>
                     <strong>Rock {r.rock_number}</strong>
                     {r.artists && <span> · {r.artists}</span>}

@@ -19,8 +19,11 @@ const make = (limit) =>
 module.exports = {
   // Whole submissions (one per upload / request).
   publicFormLimiter: make(20),
-  // Chunks of large uploads -- many per submission.
-  publicChunkLimiter: make(300),
+  // Pieces of rock uploads: the form sends every file in 5 MB pieces, so
+  // there are many per submission. 1,000 covers a 500 MB upload of small
+  // photos with room for re-sends, and at 5 MB a piece still allows far
+  // less data per visitor than 300 of the old 80 MB chunks did.
+  publicChunkLimiter: make(1000),
   // The anonymous counters (site visit, path hit, song play, Honoring
   // Aiden view). A real visitor sends a handful; this only stops a script
   // from inflating the numbers. Fire-and-forget on the client, so a 429

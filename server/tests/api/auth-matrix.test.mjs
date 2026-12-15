@@ -49,6 +49,7 @@ const ROUTES = [
   ['GET', '/api/honoring-aiden/entries', 'public'],
   ['GET', '/api/honoring-aiden/entries/about-aiden', 'public'],
   ['POST', '/api/honoring-aiden/entries/nope/view', 'public'],
+  ['GET', '/api/health', 'public'],
 
   // signed-in users
   ['GET', '/api/follows', 'user'],

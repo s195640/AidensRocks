@@ -1,6 +1,11 @@
-async function handleTracking(client, data, rpsKey, fallbackTime) {
+// Saves what the page sent about the visitor with a rock upload
+// (journey_tracking) and returns it for metadata.txt. The IP and location
+// (fromRequest: ipAndGeo in utils/activity/requestInfo.js) replace any the
+// page sent: pages from before 0.21.7 looked them up with /api/ip and
+// /api/location and sent them along.
+async function handleTracking(client, data, rpsKey, fallbackTime, fromRequest = {}) {
   try {
-    const tracker = JSON.parse(data);
+    const tracker = { ...JSON.parse(data), ...fromRequest };
     await client.query(
       `
       INSERT INTO journey_tracking (
