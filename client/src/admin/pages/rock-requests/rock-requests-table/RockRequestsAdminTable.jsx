@@ -70,8 +70,18 @@ const RockRequestsAdminTable = ({
     );
   };
 
+  // Shipped only: total rocks with at least one public journey stop.
+  const foundItem = (rows) => {
+    const found = rows.reduce((sum, r) => sum + (Number(r.found_count) || 0), 0);
+    return (
+      <span className={`${styles.breakdownItem} ${styles.breakdownReady}`}>
+        Found: {found} {found === 1 ? "rock" : "rocks"}
+      </span>
+    );
+  };
+
   // Small line under a section heading: requests / rocks per priority
-  // (Pending leads with its Ready count).
+  // (Pending leads with its Ready count, Shipped with its Found total).
   const priorityBreakdown = (rows, leading = null) => (
     <div className={styles.priorityBreakdown}>
       {leading}
@@ -336,7 +346,7 @@ const RockRequestsAdminTable = ({
       )}
 
       <h3 className={styles.sectionHeading}>Shipped {totals(shippedData)}</h3>
-      {priorityBreakdown(shippedData)}
+      {priorityBreakdown(shippedData, foundItem(shippedData))}
       {shippedData.length === 0 ? (
         <p className={styles.emptyMessage}>No shipped rock requests yet.</p>
       ) : (

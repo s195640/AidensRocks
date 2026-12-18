@@ -22,3 +22,9 @@ Feature-scoped log, separate from other features' logs under `data/ai-build-docs
 1. "Found" counts only rocks with a publicly visible stop (shown, with at least one visible photo). A rock whose only stop is hidden or still processing isn't counted. Flag if hidden stops should count.
 2. The Found popup lists the rocks linked to that one request, not every request from the same person/email.
 3. Escape closes one popup per press (topmost first), not all of them at once.
+
+## Phase 2 — Found total on the Shipped section (2026-12-18)
+**Status:** Complete (awaiting manual UI check)
+**Files changed:** `client/src/admin/pages/rock-requests/rock-requests-table/RockRequestsAdminTable.jsx`, `VERSION`
+- The Shipped section's breakdown line now starts with "Found: N rocks", the sum of `found_count` over the shipped requests shown (so it follows the search box, like the other totals).
+- **VERSION:** `0.23.0` → `0.23.1`.
