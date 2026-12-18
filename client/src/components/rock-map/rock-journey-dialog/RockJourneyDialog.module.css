@@ -8,7 +8,9 @@
   display: flex;
   align-items: center;
   justify-content: center;
-  z-index: 2000;
+  /* Above RockPopup (2100): admin rock popups open a rock's journey from
+     their Total Trips link. */
+  z-index: 2200;
 }
 
 .modal {

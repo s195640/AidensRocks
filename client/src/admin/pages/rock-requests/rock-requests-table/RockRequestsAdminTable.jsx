@@ -2,6 +2,7 @@ import { useMemo, useState } from "react";
 import Table from "../../../../components/simple-components/table/Table";
 import Dialog from "../../../../components/simple-components/dialog/Dialog";
 import RockPopupByNumber from "../../../../components/rock-popup/RockPopupByNumber";
+import RocksGalleryDlg from "../../../components/rocks-gallery-dlg/RocksGalleryDlg";
 import { FaArrowDown, FaArrowUp, FaEdit, FaHandHoldingHeart, FaMinus, FaTrash, FaTrashRestore } from "react-icons/fa";
 import { formatLocalDateTime } from "../../../../utils/localDate";
 import styles from "./RockRequestsAdminTable.module.css";
@@ -26,6 +27,10 @@ const RockRequestsAdminTable = ({
   const [searchTerm, setSearchTerm] = useState("");
   const [messageDialog, setMessageDialog] = useState({ open: false, text: "" });
   const [viewingRockNumber, setViewingRockNumber] = useState(null);
+  // "Found" popup: the request whose rocks it lists. Kept set while the
+  // dialog animates closed (foundOpen goes false first).
+  const [foundRequest, setFoundRequest] = useState(null);
+  const [foundOpen, setFoundOpen] = useState(false);
 
   const _data = requests.map((r) => ({
     ...r,
@@ -50,14 +55,26 @@ const RockRequestsAdminTable = ({
   const pendingData = activeData.filter((r) => !r.shipped);
   const shippedData = activeData.filter((r) => r.shipped);
 
-  const totals = (rows) => {
-    const rocks = rows.reduce((sum, r) => sum + (Number(r.rocks_requested) || 0), 0);
-    return `(${rows.length} ${rows.length === 1 ? "request" : "requests"}, ${rocks} ${rocks === 1 ? "rock" : "rocks"})`;
+  const countRocks = (rows) => rows.reduce((sum, r) => sum + (Number(r.rocks_requested) || 0), 0);
+  const countText = (requests, rocks) =>
+    `${requests} ${requests === 1 ? "request" : "requests"}, ${rocks} ${rocks === 1 ? "rock" : "rocks"}`;
+  const totals = (rows) => `(${countText(rows.length, countRocks(rows))})`;
+
+  // Pending only: how many requests are marked Ready, and their rocks.
+  const readyItem = (rows) => {
+    const ready = rows.filter((r) => r.ready_to_ship);
+    return (
+      <span className={`${styles.breakdownItem} ${styles.breakdownReady}`}>
+        Ready: {countText(ready.length, countRocks(ready))}
+      </span>
+    );
   };
 
-  // Small line under a section heading: requests / rocks per priority.
-  const priorityBreakdown = (rows) => (
+  // Small line under a section heading: requests / rocks per priority
+  // (Pending leads with its Ready count).
+  const priorityBreakdown = (rows, leading = null) => (
     <div className={styles.priorityBreakdown}>
+      {leading}
       {PRIORITY_OPTIONS.map(({ value, label }) => {
         const matching = rows.filter((r) => (r.priority || "normal") === value);
         const rocks = matching.reduce((sum, r) => sum + (Number(r.rocks_requested) || 0), 0);
@@ -106,6 +123,8 @@ const RockRequestsAdminTable = ({
       { key: "ready_to_ship", label: "Ready", defaultWidth: 55, sortable: true },
       { key: "tracking_number", label: "Tracking #", sortable: true },
       { key: "rock_numbers", label: "Rock Numbers", sortable: true },
+      // Rocks of this request with at least one public journey stop.
+      { key: "found_count", label: "Found", defaultWidth: 60, sortable: true },
       { key: "comments", label: "Notes", sortable: true },
       {
         key: "bereaved_parent",
@@ -225,6 +244,22 @@ const RockRequestsAdminTable = ({
         ));
       }
 
+      case "found_count":
+        // Nothing to list until rocks are linked to the request.
+        if (!(request.rock_numbers || "").trim()) return "-";
+        return (
+          <span
+            className={styles.rockNumberLink}
+            title="Show this request's rocks"
+            onClick={() => {
+              setFoundRequest(request);
+              setFoundOpen(true);
+            }}
+          >
+            {request.found_count ?? 0}
+          </span>
+        );
+
       case "message":
         return request.message ? (
           <div
@@ -285,7 +320,7 @@ const RockRequestsAdminTable = ({
           className={styles.searchInput}
         />
       </div>
-      {priorityBreakdown(pendingData)}
+      {priorityBreakdown(pendingData, readyItem(pendingData))}
       {pendingData.length === 0 ? (
         <p className={styles.emptyMessage}>No pending rock requests.</p>
       ) : (
@@ -351,6 +386,16 @@ const RockRequestsAdminTable = ({
         <div className={styles.commentText}>{messageDialog.text || "(No message)"}</div>
       </Dialog>
 
+      <RocksGalleryDlg
+        isOpen={foundOpen}
+        onClose={() => setFoundOpen(false)}
+        title={foundRequest ? `Rocks sent to ${foundRequest.name || "this request"}` : ""}
+        url={foundRequest ? `/api/rock-requests/${foundRequest.rq_key}/rocks` : null}
+        emptyText="No rocks are linked to this request."
+        onRockClick={(rockNumber) => setViewingRockNumber(String(rockNumber))}
+      />
+
+      {/* After the Found dialog, so a rock opened from it shows on top. */}
       <RockPopupByNumber
         rockNumber={viewingRockNumber}
         onClose={() => setViewingRockNumber(null)}

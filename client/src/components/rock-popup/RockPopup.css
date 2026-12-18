@@ -68,3 +68,18 @@
   color: #fff;
   cursor: pointer;
 }
+/* "Total Trips" as a link to the rock's journey (RockPopup journeyLink). */
+.dialog-details button.rock-dialog-journey-link {
+  margin: 0;
+  padding: 0;
+  border-radius: 0;
+  background: none;
+  color: #1a73e8;
+  font: inherit;
+  text-decoration: underline;
+  cursor: pointer;
+}
+
+.dialog-details button.rock-dialog-journey-link:hover {
+  color: #0b57d0;
+}

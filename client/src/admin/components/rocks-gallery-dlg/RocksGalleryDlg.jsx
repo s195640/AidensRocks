@@ -7,10 +7,18 @@ import styles from "./RocksGalleryDlg.module.css";
 // Admin popup showing a set of rocks with the All Rocks gallery (click a
 // rock for the lightbox). `url` returns rows shaped like
 // GET /api/rock-posts/allrocks, e.g. /api/users/:id/rocks for one artist's.
-// Keep title/url set while the dialog animates closed.
+// Keep title/url set while the dialog animates closed. onRockClick(rockNumber)
+// replaces the lightbox (e.g. Rock Requests opens the rock popup instead).
 export const artistRocksUrl = (raKey) => `/api/users/${raKey}/rocks`;
 
-export default function RocksGalleryDlg({ isOpen, onClose, title, url, emptyText = "No rocks yet." }) {
+export default function RocksGalleryDlg({
+  isOpen,
+  onClose,
+  title,
+  url,
+  emptyText = "No rocks yet.",
+  onRockClick,
+}) {
   const [photos, setPhotos] = useState([]);
   const [status, setStatus] = useState("loading"); // loading | ready | error
 
@@ -73,6 +81,7 @@ export default function RocksGalleryDlg({ isOpen, onClose, title, url, emptyText
             targetRowHeight={200}
             spacing={14}
             onLightboxChange={handleLightboxChange}
+            onPhotoClick={onRockClick ? (photo) => onRockClick(photo.key) : undefined}
           />
         </>
       )}

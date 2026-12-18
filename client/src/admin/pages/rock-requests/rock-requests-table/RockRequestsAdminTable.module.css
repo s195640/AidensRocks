@@ -51,6 +51,11 @@
   gap: 4px;
 }
 
+.breakdownReady {
+  font-weight: 600;
+  color: #333;
+}
+
 .breakdownIcon_high {
   color: #1c6dc2;
 }

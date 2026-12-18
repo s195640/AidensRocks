@@ -85,6 +85,7 @@ const ROUTES = [
   ['PATCH', `/api/rocks/${X}/bereaved-parent`, 'admin'],
   ['DELETE', `/api/rocks/${X}`, 'admin'],
   ['GET', '/api/rock-requests', 'admin'],
+  ['GET', `/api/rock-requests/${X}/rocks`, 'admin'],
   ['POST', '/api/rock-requests/admin-create', 'admin'],
   ['PUT', `/api/rock-requests/${X}`, 'admin'],
   ['PATCH', `/api/rock-requests/${X}`, 'admin'],

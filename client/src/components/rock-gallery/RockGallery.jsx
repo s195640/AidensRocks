@@ -19,14 +19,16 @@ import RockPhoto from "../rock-photo/RockPhoto";
 import { NO_PHOTO_SRC, rockPhotoSrc } from "../rock-photo/noPhoto";
 
 // Turns rows shaped like GET /api/rock-posts/allrocks
-// ({ rock_number, artists }) into the gallery's photos.
+// ({ rock_number, artists }) into the gallery's photos. Rows that also carry
+// `trips` (a request's rocks, Admin -> Rock Requests) show it in the title.
+const tripsText = (trips) => (trips == null ? "" : ` - ${trips} ${trips === 1 ? "trip" : "trips"}`);
 export function toRockPhotos(rows) {
   return rows.map((r) => ({
     key: r.rock_number,
     src: rockPhotoSrc(r.rock_number),
     width: 512,
     height: 512,
-    title: `Rock: ${r.rock_number} (${r.artists || "UNKNOWN"})`,
+    title: `Rock: ${r.rock_number} (${r.artists || "UNKNOWN"})${tripsText(r.trips)}`,
     artists: r.artists || "UNKNOWN",
   }));
 }
@@ -40,6 +42,9 @@ export function toRockPhotos(rows) {
 // as the width allows with each at least minTileWidth wide, up to maxPerRow
 // (all catalog photos are square, so every row then has the same count and
 // the last row's tiles are the same size as the rest).
+//
+// onPhotoClick(photo): a click calls it instead of opening the lightbox
+// (no lightbox is rendered then).
 export default function RockGallery({
   photos,
   targetRowHeight = 300,
@@ -47,6 +52,7 @@ export default function RockGallery({
   maxPerRow,
   minTileWidth = 220,
   onLightboxChange,
+  onPhotoClick,
 }) {
   const perRow = (width) =>
     Math.min(maxPerRow, Math.max(1, Math.floor((width + spacing) / (minTileWidth + spacing))));
@@ -77,7 +83,7 @@ export default function RockGallery({
         targetRowHeight={rowHeight}
         rowConstraints={maxPerRow ? (width) => ({ maxPhotos: perRow(width) }) : undefined}
         spacing={spacing}
-        onClick={({ index }) => setIndex(index)}
+        onClick={({ index, photo }) => (onPhotoClick ? onPhotoClick(photo) : setIndex(index))}
         render={{
           photo: ({ onClick }, { photo, width, height }) => (
             <div
@@ -98,26 +104,28 @@ export default function RockGallery({
         }}
       />
 
-      <Lightbox
-        slides={photos.map((p) => ({
-          src: missing.has(p.key) ? NO_PHOTO_SRC : p.src,
-          width: p.width,
-          height: p.height,
-          description: p.title,
-        }))}
-        open={lightboxOpen}
-        index={index}
-        close={() => setIndex(-1)}
-        plugins={[Thumbnails, Fullscreen, Zoom, Counter, Slideshow, Captions]}
-        thumbnails={{ position: "bottom", width: 100, height: 60, borderRadius: 4 }}
-        slideshow={{ autoplay: false, delay: 3000 }}
-        captions={{ descriptionTextAlign: "center", descriptionMaxLines: 2 }}
-        styles={{
-          container: { backgroundColor: "rgba(0, 0, 0, 0.9)" },
-          slide: { padding: "10px" },
-          description: { textAlign: "center" },
-        }}
-      />
+      {!onPhotoClick && (
+        <Lightbox
+          slides={photos.map((p) => ({
+            src: missing.has(p.key) ? NO_PHOTO_SRC : p.src,
+            width: p.width,
+            height: p.height,
+            description: p.title,
+          }))}
+          open={lightboxOpen}
+          index={index}
+          close={() => setIndex(-1)}
+          plugins={[Thumbnails, Fullscreen, Zoom, Counter, Slideshow, Captions]}
+          thumbnails={{ position: "bottom", width: 100, height: 60, borderRadius: 4 }}
+          slideshow={{ autoplay: false, delay: 3000 }}
+          captions={{ descriptionTextAlign: "center", descriptionMaxLines: 2 }}
+          styles={{
+            container: { backgroundColor: "rgba(0, 0, 0, 0.9)" },
+            slide: { padding: "10px" },
+            description: { textAlign: "center" },
+          }}
+        />
+      )}
     </>
   );
 }

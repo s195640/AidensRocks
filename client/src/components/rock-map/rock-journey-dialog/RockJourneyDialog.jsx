@@ -12,6 +12,7 @@ import styles from "./RockJourneyDialog.module.css";
 import RockMapPopup from "../rock-map-popup/RockMapPopup";
 import JourneyActivityContext from "../../rock-journey/JourneyActivityContext";
 import { openView } from "../../../utils/activity";
+import useEscapeLayer from "../../../utils/useEscapeLayer";
 
 export default function RockJourneyDialog({ rockNumber, onClose, source = null, onResult }) {
   const [activity, setActivity] = useState({ openId: null, source });
@@ -22,6 +23,9 @@ export default function RockJourneyDialog({ rockNumber, onClose, source = null, 
     setActivity({ openId: view.openId, source });
     return () => view.close();
   }, [rockNumber]);
+
+  // Escape closes it (only it, when it's open over a rock popup or Dialog).
+  useEscapeLayer(onClose, !!rockNumber);
 
   if (!rockNumber) return null;
 

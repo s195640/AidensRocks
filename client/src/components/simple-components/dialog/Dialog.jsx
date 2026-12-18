@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { isLightboxEscape } from "../../../utils/useEscapeLayer";
 import styles from "./Dialog.module.css";
 
 export default function Dialog({
@@ -21,7 +22,9 @@ export default function Dialog({
     setVisible(true);
 
     const handleKeyDown = (e) => {
-      if (e.key === "Escape" && onClose) {
+      // An Escape that closes a lightbox shown over this Dialog (e.g. a
+      // journey photo) is the lightbox's alone.
+      if (e.key === "Escape" && onClose && !isLightboxEscape(e)) {
         onClose();
       }
     };

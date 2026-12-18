@@ -9,6 +9,7 @@ const { normalizeEmail, isValidEmail } = require('../utils/auth/password');
 const { publicFormLimiter } = require('../middleware/publicFormLimiter');
 const { US_STATE_CODES } = require('../utils/usStates');
 const { getMaxRocksPerRequest } = require('../utils/dialogSlugs');
+const visibleJourneySql = require('../utils/visibleJourneySql');
 
 const router = express.Router();
 intParams(router, 'rq_key');
@@ -316,13 +317,46 @@ router.get('/', async (req, res) => {
       `SELECT rq_key, name, email, address, us_address, street, city, state, postal_code, country,
               rocks_requested, ${NEEDED_BY_TEXT}, no_rush, shipped, ready_to_ship, priority, bereaved_parent,
               tracking_number, comments, rock_numbers, message, original_request,
-              create_dt, update_dt, sent_dt, email_dt, deleted, deleted_dt
-       FROM rock_requests
+              create_dt, update_dt, sent_dt, email_dt, deleted, deleted_dt,
+              -- "Found": this request's rocks with at least one public journey
+              -- stop (the same rule the journey popup uses to show one).
+              (SELECT COUNT(*)::int
+                 FROM catalog c
+                WHERE c.rq_key = rr.rq_key
+                  AND EXISTS (SELECT 1 FROM journey j
+                               WHERE j.rock_number = c.rock_number AND ${visibleJourneySql('j')})
+              ) AS found_count
+       FROM rock_requests rr
        ORDER BY create_dt DESC`
     );
     res.json(rows);
   } catch (err) {
     console.error('GET /api/rock-requests error:', err);
+    res.status(500).json({ error: 'Internal server error' });
+  }
+});
+
+// GET /api/rock-requests/:rq_key/rocks - the rocks linked to one request
+// (catalog.rq_key), for the table's "Found" popup. Rows are shaped like
+// GET /api/rock-posts/allrocks plus `trips`, the rock's public journey stops.
+router.get('/:rq_key/rocks', async (req, res) => {
+  try {
+    const { rows } = await pool.query(
+      `SELECT c.rock_number,
+              COALESCE((SELECT STRING_AGG(a.display_name, ', ' ORDER BY a.display_name)
+                          FROM artist_link al
+                          JOIN artist a ON a.ra_key = al.ra_key
+                         WHERE al.rc_key = c.rc_key), '') AS artists,
+              (SELECT COUNT(*)::int FROM journey j
+                WHERE j.rock_number = c.rock_number AND ${visibleJourneySql('j')}) AS trips
+         FROM catalog c
+        WHERE c.rq_key = $1
+        ORDER BY c.rock_number`,
+      [req.params.rq_key]
+    );
+    res.json(rows);
+  } catch (err) {
+    console.error(`GET /api/rock-requests/${req.params.rq_key}/rocks error:`, err);
     res.status(500).json({ error: 'Internal server error' });
   }
 });

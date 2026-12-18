@@ -29,6 +29,7 @@ const RockImage = ({ rockNumber, totalTrips, startDate, latestDate, artists = []
           latestDate={latestDate}
           artists={artists}
           onClose={closeDialog}
+          journeyLink={false}
         />
       )}
     </>

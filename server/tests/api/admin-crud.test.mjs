@@ -318,6 +318,29 @@ describe('rock requests (admin)', () => {
     expect((await api().post('/api/rock-requests/1/undelete').set(A)).status).toBe(200);
   });
 
+  it('found count and a request\'s rocks count only public journey stops', async () => {
+    const listed = async () => (await api().get('/api/rock-requests').set(A)).body.find((r) => r.rq_key === 1);
+    expect(await listed()).toMatchObject({ found_count: 0 });
+    // 101: two visible stops; 103: hidden stop; 104: stop with no visible image
+    expect((await api().put('/api/rock-requests/1').set(A).send({
+      name: 'Requester', email: 'requester@example.com', address: '1 Main St', rocks_requested: 3,
+      rock_numbers: '104, 101, 103',
+    })).status).toBe(200);
+    expect(await listed()).toMatchObject({ found_count: 1 });
+    const rocks = await api().get('/api/rock-requests/1/rocks').set(A);
+    expect(rocks.status).toBe(200);
+    expect(rocks.body).toEqual([
+      { rock_number: 101, artists: 'Ashley', trips: 2 },
+      { rock_number: 103, artists: 'Ashley', trips: 0 },
+      { rock_number: 104, artists: '', trips: 0 },
+    ]);
+    expect((await api().get('/api/rock-requests/999999/rocks').set(A)).body).toEqual([]);
+    // unlink again: later tests link these rocks to other requests
+    expect((await api().put('/api/rock-requests/1').set(A).send({
+      name: 'Requester', email: 'requester@example.com', address: '1 Main St', rocks_requested: 3, rock_numbers: '',
+    })).status).toBe(200);
+  });
+
   it('ready to ship / priority: default, in-place PATCH, and edit dialog PUT', async () => {
     const listed = async () => (await api().get('/api/rock-requests').set(A)).body.find((r) => r.rq_key === 1);
     expect(await listed()).toMatchObject({ ready_to_ship: false, priority: 'normal', bereaved_parent: false });
